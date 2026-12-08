@@ -1,0 +1,8 @@
+node_modules/
+.env
+config.json
+config.backup.json
+config.json.corrupt-*
+config.json.*.tmp
+npm-debug.log*
+.DS_Store
