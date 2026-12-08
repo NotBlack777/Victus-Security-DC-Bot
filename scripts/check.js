@@ -1,0 +1,527 @@
+'use strict';
+
+/**
+ * Offline self-check (no Discord connection required).
+ * Run with: npm run check
+ */
+
+process.env.SUPER_OWNER_ID = process.env.SUPER_OWNER_ID || '100000000000000001';
+
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..');
+let failures = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS  ${name}`);
+  } catch (err) {
+    failures += 1;
+    console.error(`FAIL  ${name}\n      ${err?.stack ?? err}`);
+  }
+}
+
+const config = require('../utils/config');
+const embeds = require('../utils/embeds');
+const presenceUtil = require('../utils/presence');
+const actions = require('../utils/actions');
+const { SerialQueue } = require('../utils/queue');
+const { getTier, hasTier } = require('../utils/tiers');
+const { runTrap } = require('../utils/trap');
+
+const CONFIG_FILES = [config.CONFIG_PATH, config.BACKUP_PATH];
+
+function removeConfigFiles() {
+  for (const file of CONFIG_FILES) {
+    if (fs.existsSync(file)) fs.unlinkSync(file);
+  }
+}
+
+async function main() {
+  removeConfigFiles();
+
+  const fakeClient = {
+    user: { id: '999999999999999999', username: 'SecurityBot', displayAvatarURL: () => null },
+    uptime: 12345,
+    ws: { ping: 42 },
+    guilds: { cache: new Map([['111111111111111111', { id: '111111111111111111', name: 'Test Guild', memberCount: 12 }]]) },
+    shard: null,
+  };
+
+  /* ---------------------------------------------------------------- */
+  /* Module loading                                                    */
+  /* ---------------------------------------------------------------- */
+
+  const commands = new Map();
+  for (const file of fs.readdirSync(path.join(ROOT, 'commands')).filter((name) => name.endsWith('.js')).sort()) {
+    await check(`command module loads: commands/${file}`, () => {
+      const command = require(path.join(ROOT, 'commands', file));
+      assert.ok(command.data, 'missing data');
+      const json = command.data.toJSON();
+      assert.ok(json.name, 'missing command name');
+      assert.ok(Array.isArray(json.options), 'missing options array');
+      assert.strictEqual(typeof command.execute, 'function', 'missing execute');
+      assert.strictEqual(typeof command.required, 'function', 'missing required');
+      commands.set(json.name, command);
+    });
+  }
+
+  const expectedCommands = ['whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'logchannel', 'owner', 'junior', 'permcheck'];
+  await check('all expected slash commands exist', () => {
+    for (const name of expectedCommands) assert.ok(commands.has(name), `missing /${name}`);
+    assert.strictEqual(commands.size, expectedCommands.length, 'unexpected extra command');
+  });
+
+  const eventFiles = fs.readdirSync(path.join(ROOT, 'events')).filter((name) => name.endsWith('.js')).sort();
+  for (const file of eventFiles) {
+    await check(`event module loads: events/${file}`, () => {
+      const event = require(path.join(ROOT, 'events', file));
+      assert.ok(event.name, 'missing event name');
+      assert.strictEqual(typeof event.execute, 'function', 'missing execute');
+    });
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Config                                                            */
+  /* ---------------------------------------------------------------- */
+
+  await check('config starts with safe defaults', () => {
+    const result = config.initConfig();
+    assert.strictEqual(result.fresh, true, 'expected a fresh config');
+    assert.deepStrictEqual(config.getConfig().guilds, {});
+    const guildConfig = config.getGuild('111111111111111111');
+    assert.strictEqual(guildConfig.enabled, false, 'trap must default to OFF');
+    assert.deepStrictEqual(guildConfig.banChannels, []);
+    assert.strictEqual(guildConfig.embedMessageId, null);
+  });
+
+  await check('corrupt config normalizes to safe defaults', () => {
+    const normalized = config.normalizeConfig({
+      global: { owners: ['123'], juniors: 'bad' },
+      guilds: {
+        '111111111111111111': {
+          enabled: 'yes',
+          whitelistRoles: ['222222222222222222', '222222222222222222', 'bad'],
+          embedMessageId: 42,
+        },
+      },
+    });
+    const guild = normalized.guilds['111111111111111111'];
+    assert.strictEqual(guild.enabled, false);
+    assert.deepStrictEqual(guild.whitelistRoles, ['222222222222222222']);
+    assert.strictEqual(guild.embedMessageId, null);
+    assert.deepStrictEqual(normalized.global.owners, []);
+    assert.deepStrictEqual(normalized.global.juniors, []);
+  });
+
+  await check('atomic save writes config.json and backup', async () => {
+    const guildConfig = config.getGuild('111111111111111111');
+    guildConfig.banChannels = [];
+    await config.save();
+    assert.ok(fs.existsSync(config.CONFIG_PATH), 'config.json missing after save');
+    await config.save();
+    assert.ok(fs.existsSync(config.BACKUP_PATH), 'backup missing after second save');
+    const parsed = JSON.parse(fs.readFileSync(config.CONFIG_PATH, 'utf8'));
+    assert.ok(parsed.guilds['111111111111111111']);
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Actions                                                           */
+  /* ---------------------------------------------------------------- */
+
+  const roleId = '222222222222222222';
+  const channelId = '333333333333333333';
+  const role = { id: roleId, name: 'Member', managed: false };
+  const roleCache = new Map([[roleId, role]]);
+  const channel = {
+    id: channelId,
+    name: 'trap',
+    isTextBased: () => true,
+    permissionsFor: () => ({ has: () => true }),
+    messages: { fetch: async () => null },
+    send: async () => ({ id: '444444444444444444' }),
+    delete: async () => {},
+  };
+  const channelCache = new Map([[channelId, channel]]);
+
+  const me = {
+    id: '999999999999999999',
+    permissions: { has: () => true },
+    roles: { highest: { name: 'Bot', position: 10 } },
+  };
+
+  const guild = {
+    id: '111111111111111111',
+    name: 'Test Guild',
+    ownerId: '888888888888888888',
+    memberCount: 12,
+    roles: { cache: roleCache, fetch: async (id) => roleCache.get(id) ?? null },
+    channels: { cache: channelCache, fetch: async (id) => channelCache.get(id) ?? null },
+    members: { me, fetchMe: async () => me, fetch: async () => null },
+  };
+
+  await check('whitelist add rejects duplicates and missing roles', async () => {
+    const added = await actions.whitelistAdd(guild, roleId);
+    assert.strictEqual(added.ok, true, added.message);
+    const duplicate = await actions.whitelistAdd(guild, roleId);
+    assert.strictEqual(duplicate.ok, false);
+    const missing = await actions.whitelistAdd(guild, '555555555555555555');
+    assert.strictEqual(missing.ok, false);
+  });
+
+  await check('whitelist view lists roles', async () => {
+    const view = await actions.whitelistView(guild);
+    assert.deepStrictEqual(view.roles, [roleId]);
+  });
+
+  await check('removing the last whitelist role requires confirmation', async () => {
+    const result = await actions.whitelistRemove(guild, roleId);
+    assert.strictEqual(result.needsConfirm, true);
+    const forced = await actions.whitelistRemove(guild, roleId, { force: true });
+    assert.strictEqual(forced.ok, true);
+    const view = await actions.whitelistView(guild);
+    assert.deepStrictEqual(view.roles, []);
+  });
+
+  await check('ban channel add/view/remove with confirm on last', async () => {
+    const added = await actions.banChannelSet(guild, channelId);
+    assert.strictEqual(added.ok, true, added.message);
+    const duplicate = await actions.banChannelSet(guild, channelId);
+    assert.strictEqual(duplicate.ok, false);
+    const view = await actions.banChannelView(guild);
+    assert.deepStrictEqual(view.channels, [channelId]);
+    const removed = await actions.banChannelRemove(guild, channelId);
+    assert.strictEqual(removed.needsConfirm, true);
+    const forced = await actions.banChannelRemove(guild, channelId, { force: true });
+    assert.strictEqual(forced.ok, true);
+  });
+
+  await check('log channel set/view/remove', async () => {
+    assert.strictEqual((await actions.logChannelSet(guild, channelId)).ok, true);
+    assert.strictEqual((await actions.logChannelView(guild)).channelId, channelId);
+    assert.strictEqual((await actions.logChannelRemove(guild)).ok, true);
+  });
+
+  await check('junior and owner management guards', async () => {
+    const client = { users: { cache: new Map(), fetch: async (id) => ({ id, username: `user-${id}` }) } };
+    const added = await actions.addJunior(client, '777777777777777777');
+    assert.strictEqual(added.ok, true, added.message);
+    assert.strictEqual((await actions.addJunior(client, '777777777777777777')).ok, false);
+    assert.strictEqual((await actions.removeJunior(client, '777777777777777777')).ok, true);
+    assert.strictEqual((await actions.addOwner(client, '777777777777777777')).ok, true);
+    assert.strictEqual((await actions.addOwner(client, process.env.SUPER_OWNER_ID)).ok, false);
+    assert.strictEqual((await actions.removeOwner(client, '777777777777777777')).ok, true);
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Stats + trap                                                      */
+  /* ---------------------------------------------------------------- */
+
+  await check('counters track today, week and recent catches', () => {
+    config.recordCatch(guild.id, { userId: '1', username: 'one', channelId, channelName: 'trap' });
+    config.recordCatch(guild.id, { userId: '2', username: 'two', channelId, channelName: 'trap' });
+    assert.strictEqual(config.getGuild(guild.id).stats.totalCaught, 2);
+    assert.strictEqual(config.caughtToday(guild.id), 2);
+    assert.strictEqual(config.caughtThisWeek(guild.id), 2);
+    assert.strictEqual(config.getGuild(guild.id).stats.recent.length, 2);
+    assert.strictEqual(config.getGuild(guild.id).stats.recent[0].userId, '2');
+  });
+
+  await check('stats report reflects counters', async () => {
+    const report = await actions.buildStatsReport(guild);
+    assert.strictEqual(report.total, 2);
+    assert.strictEqual(report.recent.length, 2);
+    const embed = embeds.statsEmbed(report).toJSON();
+    assert.ok(embed.title.includes('Trap statistics'));
+  });
+
+  await check('trap soft bans, DMs, unbans and logs', async () => {
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.enabled = true;
+    guildConfig.banChannels = [channelId];
+    guildConfig.logChannelId = null;
+    guildConfig.embedChannelId = null;
+    config.touch(guildConfig);
+
+    const banCalls = [];
+    const unbanCalls = [];
+    const botRole = { name: 'Bot', position: 10, comparePositionTo: (other) => 10 - other.position };
+    const memberRole = { name: 'Member', position: 1, comparePositionTo: (other) => 1 - other.position };
+    const target = {
+      id: '666666666666666666',
+      bannable: true,
+      joinedTimestamp: Date.now(),
+      user: { bot: false, username: 'spammer' },
+                roles: { highest: memberRole, cache: new Map([[roleId, role]]) },
+    };
+
+    const trapGuild = {
+      id: guild.id,
+      name: guild.name,
+      ownerId: guild.ownerId,
+      members: {
+        me: { id: '999999999999999999', roles: { highest: botRole } },
+        fetchMe: async () => ({ id: '999999999999999999', roles: { highest: botRole } }),
+        fetch: async () => target,
+        ban: async (id, options) => { banCalls.push({ id, options }); },
+        unban: async (id) => { unbanCalls.push(id); },
+      },
+      channels: { cache: new Map(), fetch: async () => null },
+      roles: { cache: new Map(), fetch: async () => null },
+    };
+
+    let dmSent = false;
+    const message = {
+      id: 'aaaaaaaaaaaaaaaaaa',
+      guild: trapGuild,
+      channel: { id: channelId, name: 'trap' },
+      author: {
+        id: target.id,
+        bot: false,
+        username: 'spammer',
+        createdTimestamp: Date.now() - 86400000,
+        send: async () => { dmSent = true; },
+      },
+      content: 'free crypto https://scam.example',
+      attachments: new Map(),
+      createdTimestamp: Date.now(),
+    };
+
+    const result = await runTrap(fakeClient, message);
+    assert.strictEqual(result.banned, true, 'expected a ban');
+    assert.strictEqual(result.unbanned, true, 'expected an unban');
+    assert.strictEqual(result.dmDelivered, true, 'expected a DM');
+    assert.strictEqual(dmSent, true);
+    assert.strictEqual(banCalls.length, 1);
+    assert.strictEqual(banCalls[0].options.deleteMessageSeconds, 604800);
+    assert.deepStrictEqual(unbanCalls, [target.id]);
+    assert.strictEqual(config.getGuild(guild.id).stats.totalCaught, 3);
+  });
+
+  await check('trap skips the server owner', async () => {
+    const trapGuild = {
+      id: guild.id,
+      name: guild.name,
+      ownerId: '888888888888888888',
+      members: {
+        me: { id: '999999999999999999', roles: { highest: { name: 'Bot', position: 10 } } },
+        fetchMe: async () => ({ id: '999999999999999999', roles: { highest: { name: 'Bot', position: 10 } } }),
+        fetch: async () => ({ id: '888888888888888888', bannable: true, roles: { highest: { name: 'Owner', position: 50 }, cache: new Map() } }),
+        ban: async () => { throw new Error('must not ban the owner'); },
+        unban: async () => {},
+      },
+      channels: { cache: new Map(), fetch: async () => null },
+    };
+
+    const message = {
+      id: 'bbbbbbbbbbbbbbbbbb',
+      guild: trapGuild,
+      channel: { id: channelId, name: 'trap' },
+      author: { id: '888888888888888888', bot: false, username: 'owner', createdTimestamp: Date.now(), send: async () => {} },
+      content: 'hello',
+      attachments: new Map(),
+      createdTimestamp: Date.now(),
+    };
+
+    const result = await runTrap(fakeClient, message);
+    assert.ok(result.skipped, 'owner catch must be skipped');
+  });
+
+  await check('trap ignores whitelisted roles', async () => {
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.enabled = true;
+    guildConfig.banChannels = [channelId];
+    guildConfig.whitelistRoles = [roleId];
+    config.touch(guildConfig);
+
+    const trapGuild = {
+      id: guild.id,
+      name: guild.name,
+      ownerId: guild.ownerId,
+      members: {
+        me: { id: '999999999999999999', roles: { highest: { name: 'Bot', position: 10 } } },
+        fetchMe: async () => ({ id: '999999999999999999', roles: { highest: { name: 'Bot', position: 10 } } }),
+        fetch: async () => ({
+          id: '666666666666666666',
+          bannable: true,
+          user: { bot: false, username: 'staff' },
+          roles: { highest: { name: 'Member', position: 1 }, cache: new Map([[roleId, { id: roleId }]]) },
+        }),
+        ban: async () => { throw new Error('must not ban a whitelisted member'); },
+        unban: async () => {},
+      },
+      channels: { cache: new Map(), fetch: async () => null },
+    };
+
+    const message = {
+      id: 'dddddddddddddddddd',
+      guild: trapGuild,
+      channel: { id: channelId, name: 'trap' },
+      author: { id: '666666666666666666', bot: false, username: 'staff', createdTimestamp: Date.now(), send: async () => {} },
+      content: 'staff test',
+      attachments: new Map(),
+      createdTimestamp: Date.now(),
+    };
+
+    const result = await runTrap(fakeClient, message);
+    assert.strictEqual(result, null, 'whitelisted role must be exempt');
+
+    guildConfig.whitelistRoles = [];
+    config.touch(guildConfig);
+  });
+
+  await check('trap does nothing while disabled', async () => {
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.enabled = false;
+    const message = {
+      id: 'cccccccccccccccccc',
+      guild: { id: guild.id, members: { fetch: async () => { throw new Error('must not fetch'); } } },
+      channel: { id: channelId, name: 'trap' },
+      author: { id: '1234', bot: false, username: 'x', send: async () => {} },
+      content: 'hi',
+      attachments: new Map(),
+      createdTimestamp: Date.now(),
+    };
+    const result = await runTrap(fakeClient, message);
+    assert.strictEqual(result, null);
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Tiers, presence, embeds, queue                                    */
+  /* ---------------------------------------------------------------- */
+
+  await check('tier resolution enforces the hierarchy', () => {
+    assert.strictEqual(getTier(process.env.SUPER_OWNER_ID), 'super');
+    assert.strictEqual(getTier('123456789012345678'), 'none');
+    assert.strictEqual(hasTier('junior', 'view'), true);
+    assert.strictEqual(hasTier('junior', 'owner'), false);
+    assert.strictEqual(hasTier('owner', 'owner'), true);
+    assert.strictEqual(hasTier('owner', 'super'), false);
+  });
+
+  await check('presence labels and descriptions match the spec', () => {
+    assert.strictEqual(presenceUtil.desiredDescription(true), '🟢 Status: ON');
+    assert.strictEqual(presenceUtil.desiredDescription(false), '🔴 Status: OFF');
+    assert.ok(presenceUtil.presenceText(true).includes('🟢 ON'));
+    assert.ok(presenceUtil.presenceText(false).includes('🔴 OFF'));
+    const anyEnabled = Object.values(config.getConfig().guilds).some((entry) => entry.enabled === true);
+    assert.strictEqual(presenceUtil.globalLabel(), anyEnabled ? 'ON' : 'OFF');
+  });
+
+  await check('trap embed shows the live counter and warning title', () => {
+    const embed = embeds.trapEmbed(fakeClient, 7).toJSON();
+    assert.ok(embed.title.includes('DO NOT SEND MESSAGES IN THIS CHANNEL'));
+    assert.strictEqual(embed.fields[0].name, '🪤 Caught');
+    assert.ok(embed.fields[0].value.includes('7'));
+    assert.strictEqual(embed.footer.text, 'SecurityBot • Security Trap');
+  });
+
+  await check('status, ping, help, permission and log embeds render', () => {
+    const status = embeds.statusEmbed({
+      guildName: 'Test Guild',
+      enabled: true,
+      expectedPresence: 'ON',
+      actualPresence: 'ON',
+      presenceIcon: '🟢',
+      presenceMatches: true,
+      description: '🟢 Status: ON',
+      desiredDescription: '🟢 Status: ON',
+      descriptionMatches: true,
+      uptimeMs: 1000,
+      banChannelCount: 1,
+      whitelistCount: 1,
+      logChannelId: channelId,
+      embedChannelId: channelId,
+      embedMessageId: '444444444444444444',
+    }).toJSON();
+    assert.ok(status.title.includes('Status'));
+
+    const ping = embeds.pingEmbed({
+      apiLatency: 12,
+      wsLatency: 30,
+      rss: 100000000,
+      heapUsed: 50000000,
+      heapTotal: 80000000,
+      cpuPercent: 1.5,
+      clientUptime: 10000,
+      processUptime: 20000,
+      nodeVersion: process.version,
+      djsVersion: '14.0.0',
+      guildCount: 1,
+      platform: 'linux/x64',
+      shardCount: 1,
+    }).toJSON();
+    assert.ok(ping.title.includes('Ping'));
+
+    assert.ok(embeds.helpEmbed(fakeClient).toJSON().title.includes('Super Owner'));
+    assert.ok(embeds.serversEmbed(fakeClient).toJSON().title.includes('Servers'));
+    assert.ok(embeds.permissionEmbed({
+      guildId: guild.id,
+      guildName: 'Test Guild',
+      ok: true,
+      admin: true,
+      botTopRole: 'Bot',
+      issues: [],
+      warnings: [],
+    }).toJSON().title.includes('Permission check'));
+    assert.ok(embeds.trapLogEmbed({
+      guild: { name: 'Test Guild' },
+      author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
+      member: { joinedTimestamp: Date.now() },
+      snapshot: { messageId: '2', content: 'spam', attachments: [], channelId },
+      banned: true,
+      banError: null,
+      unbanned: true,
+      unbanError: null,
+      dmDelivered: false,
+    }).toJSON().title.includes('Security trap'));
+  });
+
+  await check('serial queue preserves order and spacing', async () => {
+    const queue = new SerialQueue({ delayMs: 5 });
+    const order = [];
+    await Promise.all([
+      queue.enqueue(async () => { order.push(1); }),
+      queue.enqueue(async () => { order.push(2); }),
+      queue.enqueue(async () => { order.push(3); }),
+    ]);
+    assert.deepStrictEqual(order, [1, 2, 3]);
+  });
+
+  await check('no placeholders or TODOs in source files', () => {
+    const roots = ['index.js', 'commands', 'events', 'utils'];
+    const walk = (target) => {
+      const full = path.join(ROOT, target);
+      if (fs.statSync(full).isDirectory()) {
+        for (const entry of fs.readdirSync(full)) walk(path.join(target, entry));
+        return;
+      }
+      if (!full.endsWith('.js')) return;
+      const source = fs.readFileSync(full, 'utf8');
+      for (const marker of ['TODO', 'FIXME', 'PLACEHOLDER', 'your code here']) {
+        assert.ok(!source.includes(marker), `${target} contains ${marker}`);
+      }
+    };
+    for (const root of roots) walk(root);
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Cleanup                                                           */
+  /* ---------------------------------------------------------------- */
+
+  removeConfigFiles();
+
+  if (failures > 0) {
+    console.error(`\n${failures} check(s) failed.`);
+    process.exit(1);
+  }
+  console.log('\nAll checks passed.');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

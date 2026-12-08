@@ -1,0 +1,168 @@
+'use strict';
+
+const { ActivityType } = require('discord.js');
+const { getConfig } = require('./config');
+
+/**
+ * Presence and application-description synchronisation.
+ *
+ * Presence is global (one bot user), so it shows ON when at least one guild
+ * has the trap enabled. The application description is patched through
+ * PATCH /applications/@me, which is rate limited: updates are coalesced and
+ * throttled, and failures are logged without crashing the bot.
+ */
+
+const DESCRIPTION_COOLDOWN_MS = 60_000;
+const state = {
+  lastDescription: null,
+  lastAttemptAt: 0,
+  timer: null,
+};
+
+function anyGuildEnabled() {
+  const config = getConfig();
+  return Object.values(config.guilds || {}).some((guild) => guild && guild.enabled === true);
+}
+
+function globalLabel() {
+  return anyGuildEnabled() ? 'ON' : 'OFF';
+}
+
+function presenceText(enabled) {
+  return `Security Trap: ${enabled ? '🟢 ON' : '🔴 OFF'}`;
+}
+
+/** Display label for a presence state reported by applyPresence/readPresence. */
+function presenceBadge(label) {
+  if (label === 'ON') return '🟢 ON';
+  if (label === 'OFF') return '🔴 OFF';
+  return '❔ unknown';
+}
+
+/** One-line result of a description sync, for command replies. */
+function describeSync(result) {
+  if (!result) return '❔ unknown state';
+  if (result.changed) return '✅ updated';
+  if (result.scheduled) return `⏳ queued (cooldown ${Math.ceil((result.waitMs || 0) / 1000)}s)`;
+  if (result.ok) return '✅ already current';
+  return '⚠️ update failed (logged)';
+}
+
+function desiredDescription(enabled = anyGuildEnabled()) {
+  return `${enabled ? '🟢' : '🔴'} Status: ${enabled ? 'ON' : 'OFF'}`;
+}
+
+/**
+ * Apply the presence immediately. Returns the applied label.
+ */
+function applyPresence(client, enabled = anyGuildEnabled()) {
+  if (!client?.user) return 'UNKNOWN';
+  const text = presenceText(enabled);
+  try {
+    client.user.setPresence({
+      status: 'online',
+      activities: [{ name: text, state: text, type: ActivityType.Custom }],
+    });
+    return enabled ? 'ON' : 'OFF';
+  } catch (err) {
+    console.error(`[presence] Failed to update presence: ${err.message}`);
+    return 'UNKNOWN';
+  }
+}
+
+function readPresence(client) {
+  const activities = client?.user?.presence?.activities ?? [];
+  const activity = activities.find((entry) => entry.type === ActivityType.Custom) ?? activities[0];
+  const text = `${activity?.state ?? ''} ${activity?.name ?? ''}`;
+  if (text.includes('🟢')) return 'ON';
+  if (text.includes('🔴')) return 'OFF';
+  return 'UNKNOWN';
+}
+
+async function fetchApplication(client) {
+  try {
+    return await client.rest.get('/applications/@me');
+  } catch (err) {
+    console.warn(`[presence] Could not fetch application info: ${err.message}`);
+    return null;
+  }
+}
+
+/** Cache the current description so we do not patch when nothing changed. */
+async function hydrateDescription(client) {
+  const application = await fetchApplication(client);
+  if (application && typeof application.description === 'string') {
+    state.lastDescription = application.description.trim();
+  }
+  return application;
+}
+
+function clearTimer() {
+  if (state.timer) {
+    clearTimeout(state.timer);
+    state.timer = null;
+  }
+}
+
+/**
+ * Update the application description ("🟢 Status: ON" / "🔴 Status: OFF").
+ * @param {import('discord.js').Client} client
+ * @param {string} description
+ * @param {{ force?: boolean }} options force bypasses the cooldown (but not the "unchanged" check)
+ */
+async function syncDescription(client, description, { force = false } = {}) {
+  clearTimer();
+
+  if (state.lastDescription === description) {
+    return { ok: true, changed: false, scheduled: false, description };
+  }
+
+  const now = Date.now();
+  const wait = force ? 0 : Math.max(0, DESCRIPTION_COOLDOWN_MS - (now - state.lastAttemptAt));
+
+  if (wait > 0) {
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      void syncDescription(client, description, { force: false });
+    }, wait);
+    if (typeof state.timer.unref === 'function') state.timer.unref();
+    return { ok: true, changed: false, scheduled: true, waitMs: wait, description };
+  }
+
+  state.lastAttemptAt = now;
+  try {
+    await client.rest.patch('/applications/@me', { body: { description } });
+    state.lastDescription = description;
+    return { ok: true, changed: true, scheduled: false, description };
+  } catch (err) {
+    // Application description edits are heavily rate limited; ignore failures.
+    console.warn(`[presence] Could not update application description: ${err.message}`);
+    return { ok: false, changed: false, scheduled: false, error: err.message, description };
+  }
+}
+
+/**
+ * Re-apply presence and description.
+ * @param {import('discord.js').Client} client
+ * @param {{ force?: boolean }} options
+ */
+async function syncApplication(client, { force = false } = {}) {
+  const enabled = anyGuildEnabled();
+  const presenceLabel = applyPresence(client, enabled);
+  const description = desiredDescription(enabled);
+  const descriptionResult = await syncDescription(client, description, { force });
+  return { enabled, presenceLabel, description, descriptionResult };
+}
+
+module.exports = {
+  globalLabel,
+  presenceText,
+  presenceBadge,
+  describeSync,
+  desiredDescription,
+  applyPresence,
+  readPresence,
+  fetchApplication,
+  hydrateDescription,
+  syncApplication,
+};
