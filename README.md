@@ -9,7 +9,8 @@ Built with Node.js and discord.js v14. No database, no build step — JSON file 
 ## What it does
 
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
-- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel, re-posts itself when deleted, moves back to the bottom after a new message or a catch, and shows a live "Caught" counter.
+- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), it re-posts itself when deleted, and it shows a live "Caught" counter.
+- **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
 - **Tiered permissions** — Super Owner, Added Owners, Junior Admins (view-only) and everyone else (no access). Every command checks the tier first.
@@ -165,6 +166,7 @@ All replies are ephemeral except the public trap embed. Destructive actions requ
 | `/stats` | All-time, today, this week, last 5 caught accounts |
 | `/resetstats` | Set every counter back to zero (confirm first) |
 | `/prefix set\|remove\|view <prefix>` | Turn text prefix commands on, off, or show the current prefix |
+| `/triggermode set\|view <mode>` | Choose what triggers the trap: `all`, `links`, `media` or `links_media` |
 | `/logchannel set <channel>` | Where catch logs are sent |
 | `/logchannel remove` | Stop logging catches |
 | `/logchannel view` | Show the log channel |
@@ -194,6 +196,23 @@ The prefix is stored per server in `config.json`.
 
 ---
 
+## Trigger modes
+
+By default every message in a ban channel triggers a soft ban. Use `/triggermode set` (or `!triggermode set`) to narrow this:
+
+| Mode | Triggers on |
+| ---- | ----------- |
+| `all` | Every message (default) |
+| `links` | Messages with a link, a `discord.gg` invite or a link preview |
+| `media` | Messages with an image attachment or an image preview |
+| `links_media` | Messages with a link or an image |
+
+Messages that do not match the mode are ignored: nothing is deleted and the author is not removed. Whitelisted roles, the server owner and role hierarchy checks still apply after the mode check. The sticky embed shows the active rule.
+
+---
+
+---
+
 ## Super Owner DM commands
 
 Send the bot a DM starting with `!` (from the `SUPER_OWNER_ID` account only — anyone else is ignored silently).
@@ -212,6 +231,7 @@ Commands that act on a server take an optional trailing `[guildId]`. With one se
 !toggle on|off [guildId]
 !whitelist add|remove|view <roleId> [guildId]
 !banchannel set|remove|view <channelId> [guildId]
+!triggermode set|view <mode> [guildId]
 !logchannel set|remove|view <channelId> [guildId]
 !embed send|remove <channelId> [guildId]
 !owner add|remove|list <userId>

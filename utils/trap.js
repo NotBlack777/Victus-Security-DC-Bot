@@ -28,6 +28,43 @@ const trapQueue = new SerialQueue({ delayMs: 750, name: 'trap' });
 const DELETE_SECONDS = 604800;
 const UNBAN_ATTEMPTS = 3;
 
+const LINK_PATTERN = /(?:https?:\/\/|www\.)\S+/i;
+const INVITE_PATTERN = /(?:discord\.gg|discord(?:app)?\.com\/invite)\/\S+/i;
+const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp|avif|bmp|heic|heif)$/i;
+
+function embedsOf(message) {
+  return [...(message.embeds ?? [])];
+}
+
+/** True when the message has a link or a rich link preview. */
+function messageHasLink(message) {
+  const content = message.content ?? '';
+  if (LINK_PATTERN.test(content) || INVITE_PATTERN.test(content)) return true;
+  return embedsOf(message).some((embed) => embed?.url || embed?.image?.url || embed?.thumbnail?.url);
+}
+
+/** True when the message has an image attachment or an image embed. */
+function messageHasImage(message) {
+  for (const file of message.attachments?.values?.() ?? []) {
+    if (String(file.contentType || '').startsWith('image/')) return true;
+    if (IMAGE_EXTENSION.test(file.name || '')) return true;
+  }
+  return embedsOf(message).some((embed) => embed?.image?.url || embed?.thumbnail?.url);
+}
+
+/**
+ * @param {'all'|'links'|'media'|'links_media'} mode
+ * @param {import('discord.js').Message} message
+ */
+function messageMatchesTrigger(mode, message) {
+  switch (mode) {
+    case 'links': return messageHasLink(message);
+    case 'media': return messageHasImage(message);
+    case 'links_media': return messageHasLink(message) || messageHasImage(message);
+    default: return true;
+  }
+}
+
 function queueTrapMessage(client, message) {
   // Cheap pre-filter so unrelated guild messages never enter the queue.
   if (!message?.guild) return Promise.resolve(null);
@@ -36,6 +73,7 @@ function queueTrapMessage(client, message) {
   const config = getGuild(message.guild.id);
   if (!config.enabled) return Promise.resolve(null);
   if (!config.banChannels.includes(message.channelId)) return Promise.resolve(null);
+  if (!messageMatchesTrigger(config.triggerMode, message)) return Promise.resolve(null);
 
   return trapQueue.enqueue(() => runTrap(client, message)).catch((err) => {
     console.error(`[trap] Unhandled error for message ${message?.id}: ${err?.stack ?? err}`);
@@ -55,6 +93,7 @@ async function runTrap(client, message) {
   const config = getGuild(guild.id);
   if (!config.enabled) return null;
   if (!config.banChannels.includes(channel.id)) return null;
+  if (!messageMatchesTrigger(config.triggerMode, message)) return null;
 
   const author = message.author;
   if (!author) return null;
@@ -203,4 +242,4 @@ async function sendTrapLog(client, config, guild, data) {
   });
 }
 
-module.exports = { queueTrapMessage, runTrap };
+module.exports = { queueTrapMessage, runTrap, messageMatchesTrigger };
