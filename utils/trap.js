@@ -59,7 +59,7 @@ async function runTrap(client, message) {
   const author = message.author;
   if (!author) return null;
   // The bot never acts on its own messages.
-  if (author.id === client.user.id) return null;
+  if (author.id === client.user?.id) return null;
 
   const snapshot = {
     messageId: message.id,
@@ -70,7 +70,12 @@ async function runTrap(client, message) {
     channelName: channel.name ?? 'unknown',
   };
 
-  const member = await guild.members.fetch({ user: author.id, force: true }).catch(() => null);
+  // Use the cached member first: roles are kept current by gateway events, so a
+  // REST fetch on every trap message is wasted work. Fetch only when missing.
+  let member = message.member ?? guild.members?.cache?.get?.(author.id) ?? null;
+  if (!member || !member.roles?.cache || member.roles.cache.size === 0) {
+    member = await guild.members.fetch({ user: author.id, force: true }).catch(() => null);
+  }
   if (!member) {
     return skipCatch(client, config, guild, author, snapshot, 'The member could not be fetched (they may have already left).');
   }

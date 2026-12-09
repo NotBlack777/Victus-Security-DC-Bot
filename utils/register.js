@@ -16,6 +16,10 @@ const { Routes } = require('discord.js');
 
 async function clearCommands(client, route) {
   try {
+    // Read first: an already empty scope needs no write, which saves a REST call
+    // on every boot and keeps the command rate-limit budget for real work.
+    const existing = await client.rest.get(route);
+    if (!Array.isArray(existing) || existing.length === 0) return;
     await client.rest.put(route, { body: [] });
   } catch (err) {
     console.warn(`[commands] Could not clear a duplicate command scope: ${err.message}`);

@@ -292,6 +292,8 @@ Warnings are sent **only** to the Super Owner by DM — never to a server channe
 - On startup the shape is validated and missing fields are filled with defaults.
 - If `config.json` is missing or corrupted, the backup is loaded; if that fails too, the bot starts with safe defaults (trap **OFF**) and DMs the Super Owner.
 - Deleted roles and channels are removed from the config automatically when viewed or when the permission check runs.
+- `SIGINT` / `SIGTERM` save the config and close the gateway connection before exit, so pm2 or systemd restarts lose nothing.
+- Log lines carry an ISO timestamp, a level and a tag (`2026-12-09T10:00:00.000Z INFO  [trap] …`). Set `LOG_LEVEL=debug` for more detail. Bot tokens are redacted if an error ever contains one.
 
 Both `config.json` and `config.backup.json` are ignored by Git; `.env` is ignored as well. Use `!config export` to download a copy from Discord.
 

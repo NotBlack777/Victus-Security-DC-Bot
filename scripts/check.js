@@ -484,6 +484,29 @@ async function main() {
     assert.strictEqual((await actions.prefixRemove(guild)).ok, false);
   });
 
+  await check('a stored prefix cannot start with a slash', () => {
+    const normalized = config.normalizeConfig({
+      guilds: {
+        '111111111111111111': { prefix: '/slash' },
+        '222222222222222222': { prefix: 'vg!' },
+      },
+    });
+    assert.strictEqual(normalized.guilds['111111111111111111'].prefix, null);
+    assert.strictEqual(normalized.guilds['222222222222222222'].prefix, 'vg!');
+  });
+
+  await check('the logger redacts bot tokens', () => {
+    const log = require('../utils/log');
+    const previous = process.env.DISCORD_TOKEN;
+    process.env.DISCORD_TOKEN = 'aaaaaaaaaaaaaaaaaaaaaaaa.bbbbbb.cccccccccccccccccccccccccc';
+    const text = log.redact(`login failed for ${process.env.DISCORD_TOKEN}`);
+    if (previous === undefined) delete process.env.DISCORD_TOKEN;
+    else process.env.DISCORD_TOKEN = previous;
+    assert.ok(!text.includes('aaaaaaaaaaaaaaaaaaaaaaaa.bbbbbb'), 'token leaked into the log line');
+    assert.ok(text.includes('[redacted token]'), 'expected a redaction marker');
+    assert.ok(log.createLogger('check'), 'createLogger must return a logger');
+  });
+
   await check('a prefix message runs the same command as the slash command', async () => {
     await actions.prefixSet(guild, 'vg!');
 
