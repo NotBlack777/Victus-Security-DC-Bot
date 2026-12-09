@@ -9,11 +9,12 @@ Built with Node.js and discord.js v14. No database, no build step — JSON file 
 ## What it does
 
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
-- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel, re-posts itself when deleted, moves back to the bottom after a catch, and shows a live "Caught" counter.
+- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel, re-posts itself when deleted, moves back to the bottom after a new message or a catch, and shows a live "Caught" counter.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
 - **Tiered permissions** — Super Owner, Added Owners, Junior Admins (view-only) and everyone else (no access). Every command checks the tier first.
 - **Super Owner DM control** — full `!` command set in DMs, no server channel needed.
+- **Prefix commands** — set a text prefix per server (for example `vg!`) and run any command as `vg!status`, `vg!toggle on`, and so on.
 - **Presence + application status** — the bot's custom status and application description always show `🟢 ON` / `🔴 OFF`, re-applied on startup, reconnect and toggle.
 - **Self-healing config** — atomic writes, automatic backup, corruption recovery, deleted roles/channels cleaned up automatically.
 
@@ -67,6 +68,8 @@ Works on a phone. The sections below explain each step.
     - **Sticky embed** shows `#your-channel`
 17. Post in the trap channel from an alt account.
     Expect: DM, immediate unban, log entry, `/stats` = 1.
+18. Set a text prefix if you want one: `/prefix set` with `vg!`.
+    Then `vg!status` in a channel does the same as `/status`.
 
 > GitHub Actions secrets stay in GitHub — they never reach FeatherPanel. Put the same values in the panel's variables. `CLIENT_ID` and `CLIENT_SECRET` are not used at all.
 
@@ -160,12 +163,34 @@ All replies are ephemeral except the public trap embed. Destructive actions requ
 | `/status` | ON/OFF, presence match, app description match, uptime, counts — with a **Resync** button |
 | `/ping` | API/WebSocket latency, memory, CPU, uptime, Node and discord.js versions, server count, platform |
 | `/stats` | All-time, today, this week, last 5 caught accounts |
+| `/resetstats` | Set every counter back to zero (confirm first) |
+| `/prefix set\|remove\|view <prefix>` | Turn text prefix commands on, off, or show the current prefix |
 | `/logchannel set <channel>` | Where catch logs are sent |
 | `/logchannel remove` | Stop logging catches |
 | `/logchannel view` | Show the log channel |
 | `/owner add\|remove\|list <user>` | Manage Added Owners (Super Owner only) |
 | `/junior add\|remove\|list <user>` | Manage Junior Admins (Super Owner only) |
 | `/permcheck` | Permission + hierarchy check, DM'd to the invoking user |
+
+---
+
+## Prefix commands
+
+Discord shows one command list, and some people prefer typed commands. With a prefix set for the server, any command also works as text.
+
+1. `/prefix set` with `vg!` (1 to 8 characters, no spaces, cannot start with `/`).
+2. In any channel type `vg!status`, `vg!stats`, `vg!toggle on`, `vg!whitelist view`, and so on.
+3. `/prefix view` shows the current prefix. `/prefix remove` turns prefix commands off.
+
+Rules:
+
+- Only members with the needed tier can run a prefix command. Everyone else gets a "No permission." reply.
+- Mentions and IDs both work: `vg!whitelist add @Staff` and `vg!whitelist add 234567890123456789`.
+- Replies are normal channel messages, not ephemeral. Use slash commands when a reply must stay private.
+- A message in a trap channel still triggers the trap. The trap wins over a prefix command there.
+- Unknown prefix commands get an error reply, so a typo is visible.
+
+The prefix is stored per server in `config.json`.
 
 ---
 
@@ -181,6 +206,9 @@ Commands that act on a server take an optional trailing `[guildId]`. With one se
 !ping
 !status [guildId]
 !stats [guildId]
+!stats reset [guildId]
+!resetstats [guildId]
+!prefix set|remove|view <prefix> [guildId]
 !toggle on|off [guildId]
 !whitelist add|remove|view <roleId> [guildId]
 !banchannel set|remove|view <channelId> [guildId]
@@ -245,6 +273,7 @@ Warnings are sent **only** to the Super Owner by DM — never to a server channe
       "logChannelId": "456789012345678901",
       "embedChannelId": "345678901234567890",
       "embedMessageId": "567890123456789012",
+      "prefix": "vg!",
       "enabled": false,
       "stats": {
         "totalCaught": 0,
@@ -287,6 +316,8 @@ The bot needs no inbound ports and opens no web server.
 | Symptom | Fix |
 | ------- | --- |
 | Slash commands do not appear | Set `GUILD_ID` for instant registration; without it global commands can take up to an hour. Re-invite with the `applications.commands` scope. |
+| A command appears twice | Startup registers commands in one scope and clears the other. Restart the bot once and refresh Discord (Ctrl+R). |
+| Prefix command does nothing | Check `/prefix view`. The prefix must match exactly and the author needs a permission tier. |
 | "Missing Access" / commands do nothing | The bot needs Administrator, or the individual permissions listed above, in the trap channels. Run `/permcheck`. |
 | Trap does not ban anyone | The trap must be **ON** (`/toggle on`), the channel must be a ban channel, and the author must not have a whitelisted role. Check the log channel for "skipped" entries. |
 | Bans fail for some members | Role hierarchy: move the bot's highest role above those members. Administrator does not bypass hierarchy. |
@@ -302,13 +333,15 @@ The bot needs no inbound ports and opens no web server.
 ```
 index.js                 entry point, intents/partials, module loading, login, failsafes
 commands/                slash commands (whitelist, banchannel, embed, toggle, status,
-                         ping, stats, logchannel, owner, junior, permcheck)
+                         ping, stats, resetstats, prefix, logchannel, owner, junior,
+                         permcheck)
 events/                  ready, interactionCreate, messageCreate, guildCreate,
                          messageDelete, error
 utils/
   actions.js             shared logic used by slash and DM commands
   config.js              atomic JSON persistence, validation, backup, counters
   dmCommands.js          Super Owner DM command handler
+  prefixCommands.js      text prefix commands (runs the same command modules)
   embeds.js              all embed builders (trap, status, ping, stats, logs, help)
   permissions.js         permission + role hierarchy checks, owner DM reports
   presence.js            presence and application description sync
@@ -334,4 +367,4 @@ scripts/check.js         offline self-check (npm run check)
 npm run check
 ```
 
-Runs offline: loads every module, validates command definitions, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering and the serial queue. No Discord token is required.
+Runs offline: loads every module, validates command definitions, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering and the serial queue. No Discord token is required.

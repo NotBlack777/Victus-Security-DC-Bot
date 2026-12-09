@@ -319,6 +319,70 @@ async function setEnabled(client, guild, enabled) {
   };
 }
 
+async function resetStats(client, guild) {
+  const config = getGuild(guild.id);
+  const previous = {
+    total: config.stats.totalCaught,
+    today: caughtToday(guild.id),
+    week: caughtThisWeek(guild.id),
+    recent: config.stats.recent.length,
+  };
+
+  config.stats = { totalCaught: 0, daily: {}, recent: [] };
+  touch(config);
+  await save();
+
+  // Show the new total on the sticky embed straight away.
+  await refreshSticky(client, guild, { force: true });
+
+  return ok(
+    `Trap counters were reset. Cleared ${previous.total} all-time catch(es); today, this week and the last 5 list are empty again.`,
+    { previous },
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/* Command prefix                                                              */
+/* -------------------------------------------------------------------------- */
+
+async function prefixSet(guild, rawPrefix) {
+  const prefix = String(rawPrefix ?? '').trim();
+  if (!/^\S{1,8}$/.test(prefix)) {
+    return fail('The prefix must be 1 to 8 characters with no spaces. Example: `vg!`');
+  }
+  if (prefix.startsWith('/')) {
+    return fail('The prefix cannot start with `/`; that is reserved for slash commands.');
+  }
+
+  const config = getGuild(guild.id);
+  config.prefix = prefix;
+  touch(config);
+  await save();
+  return ok(`Prefix commands are now on. Use \`${prefix}status\` instead of \`/status\`.`, { prefix });
+}
+
+async function prefixRemove(guild) {
+  const config = getGuild(guild.id);
+  if (!config.prefix) return fail('No prefix is set for this server.');
+
+  const previous = config.prefix;
+  config.prefix = null;
+  touch(config);
+  await save();
+  return ok(`The \`${previous}\` prefix was removed. Prefix commands are off in this server.`, { prefix: previous });
+}
+
+async function prefixView(guild) {
+  const config = getGuild(guild.id);
+  return {
+    ok: true,
+    prefix: config.prefix,
+    message: config.prefix
+      ? `Prefix: \`${config.prefix}\`\nExample: \`${config.prefix}status\``
+      : 'No prefix is set. Use `/prefix set <prefix>` to turn prefix commands on.',
+  };
+}
+
 async function buildStatusReport(client, guild) {
   const config = getGuild(guild.id);
   const expectedPresence = presence.globalLabel();
@@ -345,6 +409,7 @@ async function buildStatusReport(client, guild) {
     logChannelId: config.logChannelId,
     embedChannelId: config.embedChannelId,
     embedMessageId: config.embedMessageId,
+    prefix: config.prefix,
   };
 }
 
@@ -439,6 +504,10 @@ module.exports = {
   embedRemove,
   embedView,
   setEnabled,
+  resetStats,
+  prefixSet,
+  prefixRemove,
+  prefixView,
   buildStatusReport,
   buildStatsReport,
   addPerson,

@@ -14,6 +14,46 @@ const { SerialQueue } = require('./queue');
 
 const stickyQueue = new SerialQueue({ delayMs: 200, name: 'sticky' });
 
+// Our own deletes must not trigger the messageDelete handler (it would repost twice).
+const expectedDeletes = new Set();
+const pending = new Map();
+
+/**
+ * True once for a message that this module deletes on purpose.
+ * @param {string} messageId
+ */
+function consumeExpectedDelete(messageId) {
+  if (!expectedDeletes.has(messageId)) return false;
+  expectedDeletes.delete(messageId);
+  return true;
+}
+
+/**
+ * Keep the embed last: after a new message in the embed channel, move the embed
+ * back to the bottom. Calls are coalesced per guild so a burst of messages
+ * causes one repost, not one per message.
+ * @param {import('discord.js').Client} client
+ * @param {import('discord.js').Guild} guild
+ * @param {string} channelId
+ * @param {number} delayMs
+ */
+function scheduleSticky(client, guild, channelId, delayMs = 1200) {
+  if (!client || !guild || !channelId) return;
+  const config = getGuild(guild.id);
+  if (!config.enabled) return;
+  if (!config.embedChannelId || config.embedChannelId !== channelId) return;
+
+  const existing = pending.get(guild.id);
+  if (existing) clearTimeout(existing);
+
+  const timer = setTimeout(() => {
+    pending.delete(guild.id);
+    refreshSticky(client, guild, { moveToBottom: true });
+  }, Math.max(0, Number(delayMs) || 0));
+  if (typeof timer.unref === 'function') timer.unref();
+  pending.set(guild.id, timer);
+}
+
 function refreshSticky(client, guild, options = {}) {
   if (!guild) return Promise.resolve(null);
   return stickyQueue.enqueue(() => runRefresh(client, guild, options)).catch((err) => {
@@ -54,6 +94,7 @@ async function runRefresh(client, guild, { force = false, moveToBottom = false }
   }
 
   // Push the embed back to the bottom after trap activity.
+  expectedDeletes.add(message.id);
   await message.delete().catch(() => {});
   return postEmbed(client, guild, channel, config);
 }
@@ -107,7 +148,10 @@ async function removeEmbed(guild) {
     const channel = await fetchTextChannel(guild, config.embedChannelId);
     if (channel) {
       const message = await channel.messages.fetch(config.embedMessageId).catch(() => null);
-      if (message) deleted = await message.delete().then(() => true).catch(() => false);
+      if (message) {
+        expectedDeletes.add(message.id);
+        deleted = await message.delete().then(() => true).catch(() => false);
+      }
     }
   }
 
@@ -118,4 +162,4 @@ async function removeEmbed(guild) {
   return deleted;
 }
 
-module.exports = { refreshSticky, sendEmbed, removeEmbed };
+module.exports = { refreshSticky, scheduleSticky, consumeExpectedDelete, sendEmbed, removeEmbed };

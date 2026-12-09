@@ -2,13 +2,15 @@
 
 const { Events } = require('discord.js');
 const { getConfig, save } = require('../utils/config');
-const { refreshSticky } = require('../utils/sticky');
+const { refreshSticky, consumeExpectedDelete } = require('../utils/sticky');
 
 module.exports = {
   name: Events.MessageDelete,
   async execute(client, message) {
     try {
       if (!message?.id || !message.guildId) return;
+      // Our own repost deletes the old embed on purpose; do not react to it.
+      if (consumeExpectedDelete(message.id)) return;
 
       const guildConfig = getConfig().guilds[message.guildId];
       if (!guildConfig || guildConfig.embedMessageId !== message.id) return;

@@ -215,6 +215,11 @@ function statusEmbed(report) {
     inline: true,
   });
   embed.addFields({
+    name: 'Prefix',
+    value: report.prefix ? `\`${report.prefix}\`` : '*not set*',
+    inline: true,
+  });
+  embed.addFields({
     name: 'Expected',
     value: `Presence \`${report.expectedPresence}\` • Description \`${truncate(report.desiredDescription, 40)}\``,
     inline: false,
@@ -264,7 +269,7 @@ function statsEmbed(report) {
     embed.addFields({ name: 'Last 5 caught', value: truncate(lines.join('\n'), 1024) });
   }
 
-  embed.setFooter({ text: `${FOOTER} • counters are UTC based` }).setTimestamp();
+      embed.setFooter({ text: `${FOOTER} • counters are UTC based • reset with /resetstats` }).setTimestamp();
   return embed;
 }
 
@@ -290,6 +295,7 @@ function helpEmbed(client) {
           '`!toggle on|off [guildId]`',
           '`!status [guildId]`',
           '`!stats [guildId]`',
+          '`!resetstats [guildId]` — set the counters back to zero',
           '`!resync [guildId]` — re-apply presence + app description',
         ].join('\n'),
       },
@@ -300,6 +306,7 @@ function helpEmbed(client) {
           '`!banchannel set|remove|view <channelId> [guildId]`',
           '`!logchannel set|remove|view <channelId> [guildId]`',
           '`!embed send|remove <channelId> [guildId]`',
+          '`!prefix set|remove|view <prefix> [guildId]` — text commands in the server',
         ].join('\n'),
       },
       {

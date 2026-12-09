@@ -77,6 +77,12 @@ async function handleDirectMessage(client, message) {
       case 'stats':
         await commandStats(client, message, tokens);
         return;
+      case 'resetstats':
+        await commandResetStats(client, message, tokens);
+        return;
+      case 'prefix':
+        await commandPrefix(client, message, tokens);
+        return;
       case 'whitelist':
         await commandWhitelist(client, message, tokens);
         return;
@@ -230,10 +236,65 @@ async function commandStatus(client, message, tokens) {
 }
 
 async function commandStats(client, message, tokens) {
+  // `!stats reset` also resets the counters, like `/resetstats`.
+  if ((tokens[0] || '').toLowerCase() === 'reset') {
+    await commandResetStats(client, message, tokens.slice(1));
+    return;
+  }
+
   const guild = await resolveGuild(client, message, idsFrom(tokens)[0]);
   if (!guild) return;
   const report = await actions.buildStatsReport(guild);
   await reply(message, embeds.statsEmbed(report));
+}
+
+async function commandResetStats(client, message, tokens) {
+  const guild = await resolveGuild(client, message, idsFrom(tokens)[0]);
+  if (!guild) return;
+
+  const confirmed = await confirmDM(message, {
+    title: 'Reset the trap counters?',
+    description: `All-time, today, this week and the last 5 caught list for **${truncate(guild.name, 60)}** will be set back to zero. The trap itself stays as it is.`,
+  });
+  if (!confirmed) return;
+
+  const result = await actions.resetStats(client, guild);
+  await replyResult(message, result);
+}
+
+async function commandPrefix(client, message, tokens) {
+  const subcommand = (tokens[0] || '').toLowerCase();
+  const ids = idsFrom(tokens.slice(1));
+
+  if (subcommand === 'view') {
+    const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
+    if (!guild) return;
+    const result = await actions.prefixView(guild);
+    await reply(message, embeds.infoEmbed('Command prefix', result.message));
+    return;
+  }
+
+  if (subcommand === 'remove') {
+    const guild = await resolveGuild(client, message, ids[0]);
+    if (!guild) return;
+    await replyResult(message, await actions.prefixRemove(guild));
+    return;
+  }
+
+  if (subcommand !== 'set') {
+    await replyText(message, 'Usage: `!prefix set|remove|view <prefix> [guildId]`');
+    return;
+  }
+
+  // The prefix is not an ID, so take the raw word after `set`.
+  const rawPrefix = tokens[1];
+  if (!rawPrefix) {
+    await replyText(message, 'Usage: `!prefix set <prefix> [guildId]`');
+    return;
+  }
+  const guild = await resolveGuild(client, message, ids[0]);
+  if (!guild) return;
+  await replyResult(message, await actions.prefixSet(guild, rawPrefix));
 }
 
 async function commandWhitelist(client, message, tokens) {
