@@ -52,9 +52,22 @@ function scheduleSticky(client, guild, channelId) {
   return refreshSticky(client, guild, { force: true, moveToBottom: true });
 }
 
+// A burst of messages asks for many reposts. Only the newest one is needed, so
+// queued moves that are already superseded do no Discord API work at all.
+let pendingMoves = 0;
+
 function refreshSticky(client, guild, options = {}) {
   if (!guild) return Promise.resolve(null);
-  return stickyQueue.enqueue(() => runRefresh(client, guild, options)).catch((err) => {
+  if (options.moveToBottom) pendingMoves += 1;
+
+  return stickyQueue.enqueue(() => {
+    if (options.moveToBottom) {
+      pendingMoves = Math.max(0, pendingMoves - 1);
+      // A newer message already asked for another repost: skip this one.
+      if (pendingMoves > 0) return null;
+    }
+    return runRefresh(client, guild, options);
+  }).catch((err) => {
     console.error(`[sticky] Refresh failed for guild ${guild.id}: ${err.message}`);
     return null;
   });

@@ -608,6 +608,98 @@ async function main() {
     assert.strictEqual(sticky.consumeExpectedDelete('000000000000000000'), false);
   });
 
+  await check('sticky reposts on every message, even in a trap channel', async () => {
+    const messageCreate = require('../events/messageCreate');
+    const OLD_ID = '555555555555555555';
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.enabled = true;
+    guildConfig.banChannels = [channelId];
+    guildConfig.triggerMode = 'links';
+    guildConfig.embedChannelId = channelId;
+    guildConfig.embedMessageId = OLD_ID;
+    config.touch(guildConfig);
+
+    let deleted = 0;
+    const sent = [];
+    const embedChannel = {
+      id: channelId,
+      type: ChannelType.GuildText,
+      guildId: guild.id,
+      isTextBased: () => true,
+      messages: {
+        fetch: async (id) => ({ id, delete: async () => { deleted += 1; } }),
+      },
+      send: async () => {
+        const post = { id: `70000000000000000${sent.length + 1}` };
+        sent.push(post.id);
+        return post;
+      },
+    };
+
+    const stickyGuild = {
+      id: guild.id,
+      name: guild.name,
+      ownerId: guild.ownerId,
+      channels: { cache: new Map([[channelId, embedChannel]]), fetch: async () => embedChannel },
+      members: { me: { id: '999999999999999999', roles: { highest: { name: 'Bot', position: 10 } } }, fetch: async () => null },
+    };
+
+    // A plain message in a trap channel with links-only mode: no ban, but the
+    // embed must still move to the bottom straight away.
+    const plainMessage = {
+      id: '880000000000000001',
+      guild: stickyGuild,
+      guildId: guild.id,
+      channel: embedChannel,
+      channelId,
+      author: { id: '880000000000000002', bot: false, username: 'member', send: async () => {} },
+      member: null,
+      content: 'hello there',
+      attachments: new Map(),
+      embeds: [],
+      createdTimestamp: Date.now(),
+      inGuild: () => true,
+    };
+
+    await messageCreate.execute(fakeClient, plainMessage);
+    assert.strictEqual(deleted, 1, 'the old embed must be deleted on the first message');
+    assert.strictEqual(sent.length, 1, 'a fresh embed must be posted on the first message');
+    assert.strictEqual(config.getGuild(guild.id).embedMessageId, sent[0]);
+
+    // A burst: three messages at once must not produce one repost each.
+    const deletesBefore = deleted;
+    const postsBefore = sent.length;
+    await Promise.all([0, 1, 2].map((index) => messageCreate.execute(fakeClient, {
+      ...plainMessage,
+      id: `88000000000000001${index}`,
+    })));
+    // Three messages must not give three reposts; superseded ones are skipped.
+    const burstDeletes = deleted - deletesBefore;
+    const burstPosts = sent.length - postsBefore;
+    assert.ok(burstDeletes >= 1 && burstDeletes <= 2, `a burst must coalesce (${burstDeletes} deletes)`);
+    assert.strictEqual(burstPosts, burstDeletes, 'every repost deletes once and posts once');
+    assert.strictEqual(config.getGuild(guild.id).embedMessageId, sent[sent.length - 1]);
+
+    // A purge (bulk delete) must bring the embed back.
+    const bulkDelete = require('../events/messageBulkDelete');
+    const purgedId = config.getGuild(guild.id).embedMessageId;
+    const deletesBeforePurge = deleted;
+    const postsBeforePurge = sent.length;
+    const stickyClient = {
+      guilds: { cache: new Map([[guild.id, stickyGuild]]), fetch: async () => stickyGuild },
+    };
+    await bulkDelete.execute(stickyClient, new Map([[purgedId, { id: purgedId, guildId: guild.id }]]), embedChannel);
+    assert.strictEqual(deleted - deletesBeforePurge, 0, 'the purged embed must not be deleted twice');
+    assert.strictEqual(sent.length - postsBeforePurge, 1, 'a purge must post a fresh embed');
+    assert.strictEqual(config.getGuild(guild.id).embedMessageId, sent[sent.length - 1]);
+
+    guildConfig.enabled = false;
+    guildConfig.triggerMode = 'all';
+    guildConfig.embedChannelId = null;
+    guildConfig.embedMessageId = null;
+    config.touch(guildConfig);
+  });
+
   /* ---------------------------------------------------------------- */
   /* Slash commands                                                    */
   /* ---------------------------------------------------------------- */

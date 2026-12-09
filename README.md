@@ -9,7 +9,7 @@ Built with Node.js and discord.js v14. No database, no build step — JSON file 
 ## What it does
 
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
-- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), it re-posts itself when deleted, and it shows a live "Caught" counter.
+- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included. It re-posts itself when deleted or purged, and it shows a live "Caught" counter. During a rapid burst only the newest copy is posted.
 - **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
@@ -257,7 +257,7 @@ Confirmation prompts in DMs follow the same rules as the buttons: reply `confirm
 3. **DM first** — explains the trap, warns the account may be compromised, and tells them to change the password, enable 2FA, remove suspicious apps/authorizations, and rejoin (with `INVITE_URL` if set). Closed DMs are ignored.
 4. **Ban** with `deleteMessageSeconds = 604800`, wiping 7 days of spam across every channel.
 5. **Immediate unban** (the soft ban), retried up to 3 times with delays. If it still fails the error is logged loudly and the Super Owner is DM'd.
-6. Counters increment, the recent list updates (last 50), the sticky embed counter is edited, and the log entry is sent.
+6. Counters increment, the recent list updates (last 50), the sticky embed is deleted and re-posted with the new counter, and the log entry is sent.
 7. Every catch goes through a serial queue with delays so raids stay under rate limits.
 
 Log entries contain: user mention and ID, account creation date/age, join date, truncated message content, attachments/links, channel, time, and result (banned, DM sent/failed, unban success/fail).
