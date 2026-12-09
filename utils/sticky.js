@@ -8,17 +8,17 @@ const { SerialQueue } = require('./queue');
 /**
  * Sticky trap embed: keeps the warning embed at the bottom of the configured
  * channel, re-posts it when deleted, and edits the live "Caught" counter.
- * All operations go through a serial queue so concurrent catches never post
- * duplicate embeds.
+ * Every new message in the channel removes the old embed and posts a fresh one
+ * straight away (no timer and no delay). All operations go through a serial
+ * queue so concurrent work never posts duplicate embeds.
  */
 
-const stickyQueue = new SerialQueue({ delayMs: 200, name: 'sticky' });
+const stickyQueue = new SerialQueue({ delayMs: 0, name: 'sticky' });
 
 // Our own deletes must not trigger the messageDelete handler (it would repost twice).
 // Entries expire so a failed delete can never grow the map forever.
 const EXPECTED_DELETE_TTL = 60_000;
 const expectedDeletes = new Map();
-const pending = new Map();
 
 function rememberExpectedDelete(messageId) {
   expectedDeletes.set(messageId, Date.now());
@@ -37,29 +37,19 @@ function consumeExpectedDelete(messageId) {
 }
 
 /**
- * Keep the embed last: after a new message in the embed channel, move the embed
- * back to the bottom. Calls are coalesced per guild so a burst of messages
- * causes one repost, not one per message.
+ * Keep the embed last: a new message in the embed channel deletes the old
+ * embed and posts a fresh one immediately.
  * @param {import('discord.js').Client} client
  * @param {import('discord.js').Guild} guild
  * @param {string} channelId
- * @param {number} delayMs
  */
-function scheduleSticky(client, guild, channelId, delayMs = 1200) {
-  if (!client || !guild || !channelId) return;
+function scheduleSticky(client, guild, channelId) {
+  if (!client || !guild || !channelId) return Promise.resolve(null);
   const config = getGuild(guild.id);
-  if (!config.enabled) return;
-  if (!config.embedChannelId || config.embedChannelId !== channelId) return;
+  if (!config.enabled) return Promise.resolve(null);
+  if (!config.embedChannelId || config.embedChannelId !== channelId) return Promise.resolve(null);
 
-  const existing = pending.get(guild.id);
-  if (existing) clearTimeout(existing);
-
-  const timer = setTimeout(() => {
-    pending.delete(guild.id);
-    refreshSticky(client, guild, { moveToBottom: true });
-  }, Math.max(0, Number(delayMs) || 0));
-  if (typeof timer.unref === 'function') timer.unref();
-  pending.set(guild.id, timer);
+  return refreshSticky(client, guild, { force: true, moveToBottom: true });
 }
 
 function refreshSticky(client, guild, options = {}) {
@@ -89,19 +79,14 @@ async function runRefresh(client, guild, { force = false, moveToBottom = false }
 
   if (!message) return postEmbed(client, guild, channel, config);
 
-  const last = await channel.messages.fetch({ limit: 1 })
-    .then((messages) => messages.first())
-    .catch(() => null);
-  const isLast = !!last && last.id === message.id;
-
-  if (isLast || !moveToBottom) {
-    await message.edit({ embeds: [trapEmbed(client, config.stats.totalCaught)] }).catch((err) => {
+  if (!moveToBottom) {
+    await message.edit({ embeds: [trapEmbed(client, config.stats.totalCaught, config.triggerMode)] }).catch((err) => {
       console.warn(`[sticky] Could not edit embed in ${guild.id}: ${err.message}`);
     });
     return message;
   }
 
-  // Push the embed back to the bottom after trap activity.
+  // A new message arrived: remove the old embed and post a fresh one at the bottom.
   rememberExpectedDelete(message.id);
   await message.delete().catch(() => {});
   return postEmbed(client, guild, channel, config);
@@ -109,7 +94,7 @@ async function runRefresh(client, guild, { force = false, moveToBottom = false }
 
 async function postEmbed(client, guild, channel, config) {
   try {
-    const sent = await channel.send({ embeds: [trapEmbed(client, config.stats.totalCaught)] });
+    const sent = await channel.send({ embeds: [trapEmbed(client, config.stats.totalCaught, config.triggerMode)] });
     config.embedChannelId = channel.id;
     config.embedMessageId = sent.id;
     touch(config);
@@ -137,7 +122,7 @@ async function sendEmbed(client, guild, channel) {
     config.embedMessageId = null;
   }
 
-  const sent = await channel.send({ embeds: [trapEmbed(client, config.stats.totalCaught)] });
+  const sent = await channel.send({ embeds: [trapEmbed(client, config.stats.totalCaught, config.triggerMode)] });
   config.embedChannelId = channel.id;
   config.embedMessageId = sent.id;
   touch(config);

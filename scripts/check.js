@@ -30,7 +30,7 @@ const presenceUtil = require('../utils/presence');
 const actions = require('../utils/actions');
 const { SerialQueue } = require('../utils/queue');
 const { getTier, hasTier } = require('../utils/tiers');
-const { runTrap } = require('../utils/trap');
+const { runTrap, queueTrapMessage, messageMatchesTrigger } = require('../utils/trap');
 const { handleDirectMessage } = require('../utils/dmCommands');
 const { handlePrefixMessage } = require('../utils/prefixCommands');
 const interactionEvent = require('../events/interactionCreate');
@@ -86,7 +86,7 @@ async function main() {
     });
   }
 
-  const expectedCommands = ['whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck'];
+  const expectedCommands = ['whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode'];
   await check('all expected slash commands exist', () => {
     for (const name of expectedCommands) assert.ok(commands.has(name), `missing /${name}`);
     assert.strictEqual(commands.size, expectedCommands.length, 'unexpected extra command');
@@ -113,6 +113,7 @@ async function main() {
     assert.strictEqual(guildConfig.enabled, false, 'trap must default to OFF');
     assert.deepStrictEqual(guildConfig.banChannels, []);
     assert.strictEqual(guildConfig.embedMessageId, null);
+    assert.strictEqual(guildConfig.triggerMode, 'all');
     assert.strictEqual(guildConfig.prefix, null);
   });
 
@@ -133,6 +134,41 @@ async function main() {
     assert.strictEqual(guild.embedMessageId, null);
     assert.deepStrictEqual(normalized.global.owners, []);
     assert.deepStrictEqual(normalized.global.juniors, []);
+  });
+
+  await check('trigger modes normalize and reject unknown values', () => {
+    const normalized = config.normalizeConfig({
+      guilds: {
+        '111111111111111111': { triggerMode: 'links' },
+        '222222222222222222': { triggerMode: 'media' },
+        '333333333333333333': { triggerMode: 'not-a-mode' },
+      },
+    });
+    assert.strictEqual(normalized.guilds['111111111111111111'].triggerMode, 'links');
+    assert.strictEqual(normalized.guilds['222222222222222222'].triggerMode, 'media');
+    assert.strictEqual(normalized.guilds['333333333333333333'].triggerMode, 'all');
+  });
+
+  await check('trigger modes pick the right messages', () => {
+    const image = { id: '1', name: 'photo.PNG', contentType: 'image/png', url: 'https://example.test/photo.png' };
+    const pdf = { id: '2', name: 'file.pdf', contentType: 'application/pdf', url: 'https://example.test/file.pdf' };
+    const linkMessage = { content: 'join https://scam.example now', attachments: new Map(), embeds: [] };
+    const inviteMessage = { content: 'discord.gg/abcd', attachments: new Map(), embeds: [] };
+    const imageMessage = { content: '', attachments: new Map([[image.id, image]]), embeds: [] };
+    const fileMessage = { content: '', attachments: new Map([[pdf.id, pdf]]), embeds: [] };
+    const plainMessage = { content: 'hello there', attachments: new Map(), embeds: [] };
+
+    assert.strictEqual(messageMatchesTrigger('all', plainMessage), true);
+    assert.strictEqual(messageMatchesTrigger('links', linkMessage), true);
+    assert.strictEqual(messageMatchesTrigger('links', inviteMessage), true);
+    assert.strictEqual(messageMatchesTrigger('links', plainMessage), false);
+    assert.strictEqual(messageMatchesTrigger('links', imageMessage), false);
+    assert.strictEqual(messageMatchesTrigger('media', imageMessage), true);
+    assert.strictEqual(messageMatchesTrigger('media', fileMessage), false);
+    assert.strictEqual(messageMatchesTrigger('media', linkMessage), false);
+    assert.strictEqual(messageMatchesTrigger('links_media', linkMessage), true);
+    assert.strictEqual(messageMatchesTrigger('links_media', imageMessage), true);
+    assert.strictEqual(messageMatchesTrigger('links_media', plainMessage), false);
   });
 
   await check('atomic save writes config.json and backup', async () => {
@@ -442,6 +478,29 @@ async function main() {
     config.touch(guildConfig);
   });
 
+  await check('a plain message is ignored when the mode is links only', async () => {
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.enabled = true;
+    guildConfig.banChannels = [channelId];
+    guildConfig.triggerMode = 'links';
+    config.touch(guildConfig);
+
+    const plain = {
+      id: 'ffffffffffffffffff',
+      guild: { id: guild.id },
+      channelId,
+      channel: { id: channelId, name: 'trap' },
+      author: { id: '123456789012345678', bot: false },
+      content: 'hello',
+      attachments: new Map(),
+      embeds: [],
+    };
+    assert.strictEqual(await queueTrapMessage(fakeClient, plain), null, 'a plain message must not reach the trap');
+
+    guildConfig.triggerMode = 'all';
+    config.touch(guildConfig);
+  });
+
   await check('trap does nothing while disabled', async () => {
     const guildConfig = config.getGuild(guild.id);
     guildConfig.enabled = false;
@@ -564,6 +623,12 @@ async function main() {
     guildConfig.banChannels = [];
     await runCommand('banchannel', { subcommand: 'set', options: { channel } });
     await runCommand('banchannel', { subcommand: 'view' });
+
+    await runCommand('triggermode', { subcommand: 'view' });
+    await runCommand('triggermode', { subcommand: 'set', options: { mode: 'links' } });
+    assert.strictEqual(config.getGuild(guild.id).triggerMode, 'links');
+    await runCommand('triggermode', { subcommand: 'set', options: { mode: 'all' } });
+    assert.strictEqual(config.getGuild(guild.id).triggerMode, 'all');
 
     await runCommand('logchannel', { subcommand: 'set', options: { channel } });
     await runCommand('logchannel', { subcommand: 'view' });
@@ -693,7 +758,10 @@ async function main() {
       logChannelId: channelId,
       embedChannelId: channelId,
       embedMessageId: '444444444444444444',
+      triggerMode: 'links',
     }).toJSON();
+    const modeField = status.fields.find((field) => field.name === 'Trigger mode');
+    assert.ok(modeField && modeField.value.includes('links'));
     assert.ok(status.title.includes('Status'));
 
     const ping = embeds.pingEmbed({

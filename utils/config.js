@@ -25,6 +25,23 @@ const MAX_RECENT = 50;
 const MAX_DAILY_DAYS = 120;
 const SNOWFLAKE = /^\d{17,20}$/;
 
+// What makes a message in a ban channel count as a trap message.
+const TRIGGER_MODES = ['all', 'links', 'media', 'links_media'];
+const TRIGGER_MODE_LABELS = {
+  all: 'every message',
+  links: 'links only',
+  media: 'images only',
+  links_media: 'links or images',
+};
+
+function normalizeTriggerMode(value) {
+  return TRIGGER_MODES.includes(value) ? value : 'all';
+}
+
+function triggerModeLabel(mode) {
+  return TRIGGER_MODE_LABELS[mode] ?? TRIGGER_MODE_LABELS.all;
+}
+
 let config = null;
 let writeChain = Promise.resolve();
 
@@ -44,6 +61,7 @@ function defaultGuildConfig() {
     logChannelId: null,
     embedChannelId: null,
     embedMessageId: null,
+    triggerMode: 'all',
     prefix: null,
     enabled: false,
     stats: { totalCaught: 0, daily: {}, recent: [] },
@@ -124,6 +142,7 @@ function normalizeGuildConfig(raw) {
     logChannelId: normalizeId(source.logChannelId),
     embedChannelId: normalizeId(source.embedChannelId),
     embedMessageId: normalizeId(source.embedMessageId),
+    triggerMode: normalizeTriggerMode(source.triggerMode),
     prefix: normalizePrefix(source.prefix),
     enabled: source.enabled === true,
     stats: {
@@ -335,6 +354,9 @@ function caughtThisWeek(guildId) {
 module.exports = {
   CONFIG_PATH,
   BACKUP_PATH,
+  TRIGGER_MODES,
+  normalizeTriggerMode,
+  triggerModeLabel,
   initConfig,
   getConfig,
   getGlobal,

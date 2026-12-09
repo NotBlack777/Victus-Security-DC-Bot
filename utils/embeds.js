@@ -55,19 +55,28 @@ function noPermissionEmbed() {
   return errorEmbed('No permission.', 'Access denied');
 }
 
+const TRIGGER_RULES = {
+  all: 'Any message sent in this channel',
+  links: 'Any message with a link',
+  media: 'Any message with an image',
+  links_media: 'Any message with a link or an image',
+};
+
 /**
  * The public trap embed. Unique dark fuchsia theme, distinct from other bots.
  * @param {import('discord.js').Client} client
  * @param {number} count
+ * @param {'all'|'links'|'media'|'links_media'} triggerMode
  */
-function trapEmbed(client, count) {
+function trapEmbed(client, count, triggerMode = 'all') {
   const total = Number.isFinite(Number(count)) ? Number(count) : 0;
+  const rule = TRIGGER_RULES[triggerMode] ?? TRIGGER_RULES.all;
   return new EmbedBuilder()
     .setColor(COLORS.trap)
     .setTitle('**🚫 DO NOT SEND MESSAGES IN THIS CHANNEL**')
     .setDescription([
       'This channel is a **security trap for spam bots**. There is never a reason for a real member to post here.',
-      'Any message sent in this channel is treated as automated spam and the sender is **removed immediately**.',
+      `${rule} is treated as automated spam and the sender is **removed immediately**.`,
     ].join('\n\n'))
     .addFields({
       name: '🪤 Caught',
@@ -203,6 +212,11 @@ function statusEmbed(report) {
     inline: true,
   });
   embed.addFields({
+    name: 'Trigger mode',
+    value: `\`${report.triggerMode ?? 'all'}\``,
+    inline: true,
+  });
+  embed.addFields({
     name: 'Log channel',
     value: report.logChannelId ? `<#${report.logChannelId}>` : '*not set*',
     inline: true,
@@ -304,6 +318,7 @@ function helpEmbed(client) {
         value: [
           '`!whitelist add|remove|view <roleId> [guildId]`',
           '`!banchannel set|remove|view <channelId> [guildId]`',
+          '`!triggermode set|view <mode> [guildId]` — all, links, media or links_media',
           '`!logchannel set|remove|view <channelId> [guildId]`',
           '`!embed send|remove <channelId> [guildId]`',
           '`!prefix set|remove|view <prefix> [guildId]` — text commands in the server',

@@ -89,6 +89,9 @@ async function handleDirectMessage(client, message) {
       case 'banchannel':
         await commandBanChannel(client, message, tokens);
         return;
+      case 'triggermode':
+        await commandTriggerMode(client, message, tokens);
+        return;
       case 'logchannel':
         await commandLogChannel(client, message, tokens);
         return;
@@ -379,6 +382,35 @@ async function commandBanChannel(client, message, tokens) {
     'Remove the last trap channel?',
     () => actions.banChannelRemove(guild, ids[0], { force: true }),
   );
+}
+
+async function commandTriggerMode(client, message, tokens) {
+  const subcommand = (tokens[0] || '').toLowerCase();
+  const ids = idsFrom(tokens.slice(1));
+
+  if (subcommand === 'view') {
+    const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
+    if (!guild) return;
+    const result = await actions.triggerModeView(guild);
+    await reply(message, embeds.infoEmbed('Trigger mode', result.message));
+    return;
+  }
+
+  if (subcommand !== 'set') {
+    await replyText(message, 'Usage: `!triggermode set|view <mode> [guildId]`');
+    return;
+  }
+
+  // The mode is a word, not an ID.
+  const mode = tokens[1];
+  if (!mode) {
+    await replyText(message, 'Usage: `!triggermode set all|links|media|links_media [guildId]`');
+    return;
+  }
+
+  const guild = await resolveGuild(client, message, ids[0]);
+  if (!guild) return;
+  await replyResult(message, await actions.triggerModeSet(client, guild, mode));
 }
 
 async function commandLogChannel(client, message, tokens) {

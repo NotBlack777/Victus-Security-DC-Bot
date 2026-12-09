@@ -16,6 +16,8 @@ const {
   touch,
   caughtToday,
   caughtThisWeek,
+  TRIGGER_MODES,
+  triggerModeLabel,
 } = require('./config');
 const { fetchTextChannel, fetchRole, fetchUser, cleanId } = require('./resolve');
 const { refreshSticky, sendEmbed, removeEmbed } = require('./sticky');
@@ -291,6 +293,42 @@ async function embedView(guild) {
 /* Toggle / status / stats                                                     */
 /* -------------------------------------------------------------------------- */
 
+/* -------------------------------------------------------------------------- */
+/* Trigger mode                                                                */
+/* -------------------------------------------------------------------------- */
+
+async function triggerModeSet(client, guild, rawMode) {
+  const mode = String(rawMode ?? '').trim().toLowerCase();
+  if (!TRIGGER_MODES.includes(mode)) {
+    return fail(`The mode must be one of: ${TRIGGER_MODES.join(', ')}.`);
+  }
+
+  const config = getGuild(guild.id);
+  config.triggerMode = mode;
+  touch(config);
+  await save();
+
+  // Show the new rule on the sticky embed straight away (when the trap is ON).
+  await refreshSticky(client, guild);
+  return ok(`The trap now triggers on ${triggerModeLabel(mode)}.`, { mode });
+}
+
+async function triggerModeView(guild) {
+  const config = getGuild(guild.id);
+  return {
+    ok: true,
+    mode: config.triggerMode,
+    message: [
+      `Mode: \`${config.triggerMode}\` (${triggerModeLabel(config.triggerMode)})`,
+      '',
+      '`all` — every message in a ban channel',
+      '`links` — only messages with a link',
+      '`media` — only messages with an image',
+      '`links_media` — messages with a link or an image',
+    ].join('\n'),
+  };
+}
+
 async function setEnabled(client, guild, enabled) {
   const config = getGuild(guild.id);
   config.enabled = !!enabled;
@@ -409,6 +447,7 @@ async function buildStatusReport(client, guild) {
     logChannelId: config.logChannelId,
     embedChannelId: config.embedChannelId,
     embedMessageId: config.embedMessageId,
+    triggerMode: config.triggerMode,
     prefix: config.prefix,
   };
 }
@@ -503,6 +542,8 @@ module.exports = {
   embedSend,
   embedRemove,
   embedView,
+  triggerModeSet,
+  triggerModeView,
   setEnabled,
   resetStats,
   prefixSet,
