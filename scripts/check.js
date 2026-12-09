@@ -32,6 +32,7 @@ const { SerialQueue } = require('../utils/queue');
 const { getTier, hasTier } = require('../utils/tiers');
 const { runTrap } = require('../utils/trap');
 const { handleDirectMessage } = require('../utils/dmCommands');
+const { handlePrefixMessage } = require('../utils/prefixCommands');
 const interactionEvent = require('../events/interactionCreate');
 const { ChannelType } = require('discord.js');
 
@@ -85,7 +86,7 @@ async function main() {
     });
   }
 
-  const expectedCommands = ['whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'logchannel', 'owner', 'junior', 'permcheck'];
+  const expectedCommands = ['whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck'];
   await check('all expected slash commands exist', () => {
     for (const name of expectedCommands) assert.ok(commands.has(name), `missing /${name}`);
     assert.strictEqual(commands.size, expectedCommands.length, 'unexpected extra command');
@@ -112,6 +113,7 @@ async function main() {
     assert.strictEqual(guildConfig.enabled, false, 'trap must default to OFF');
     assert.deepStrictEqual(guildConfig.banChannels, []);
     assert.strictEqual(guildConfig.embedMessageId, null);
+    assert.strictEqual(guildConfig.prefix, null);
   });
 
   await check('corrupt config normalizes to safe defaults', () => {
@@ -456,6 +458,74 @@ async function main() {
     assert.strictEqual(result, null);
   });
 
+  await check('counter reset sets every counter back to zero', async () => {
+    assert.ok(config.getGuild(guild.id).stats.totalCaught > 0, 'test needs catches first');
+    const reset = await actions.resetStats(fakeClient, guild);
+    assert.strictEqual(reset.ok, true, reset.message);
+    const stats = config.getGuild(guild.id).stats;
+    assert.strictEqual(stats.totalCaught, 0);
+    assert.deepStrictEqual(stats.daily, {});
+    assert.deepStrictEqual(stats.recent, []);
+    assert.strictEqual(config.caughtToday(guild.id), 0);
+    assert.strictEqual(config.caughtThisWeek(guild.id), 0);
+    const report = await actions.buildStatsReport(guild);
+    assert.strictEqual(report.total, 0);
+  });
+
+  await check('prefix set, view and remove validate the input', async () => {
+    assert.strictEqual((await actions.prefixSet(guild, 'vg!')).ok, true);
+    assert.strictEqual(config.getGuild(guild.id).prefix, 'vg!');
+    assert.strictEqual((await actions.prefixView(guild)).prefix, 'vg!');
+    assert.strictEqual((await actions.prefixSet(guild, 'has space')).ok, false);
+    assert.strictEqual((await actions.prefixSet(guild, '/')).ok, false);
+    assert.strictEqual((await actions.prefixSet(guild, 'waytoolongprefix')).ok, false);
+    assert.strictEqual((await actions.prefixRemove(guild)).ok, true);
+    assert.strictEqual(config.getGuild(guild.id).prefix, null);
+    assert.strictEqual((await actions.prefixRemove(guild)).ok, false);
+  });
+
+  await check('a prefix message runs the same command as the slash command', async () => {
+    await actions.prefixSet(guild, 'vg!');
+
+    const replies = [];
+    const prefixChannel = {
+      id: channelId,
+      type: ChannelType.GuildText,
+      sendTyping: async () => {},
+      send: async (payload) => { replies.push(payload); return { id: '121212121212121212' }; },
+      messages: { fetch: async () => null },
+    };
+    const makeMessage = (content) => ({
+      id: 'eeeeeeeeeeeeeeeeee',
+      guild,
+      channel: prefixChannel,
+      member: { id: process.env.SUPER_OWNER_ID },
+      author: { id: process.env.SUPER_OWNER_ID, bot: false, send: async () => {} },
+      content,
+      mentions: { channels: { first: () => null }, roles: { first: () => null }, users: { first: () => null } },
+      reply: async (payload) => {
+        replies.push(payload);
+        return { id: '131313131313131313', edit: async () => ({}), delete: async () => {}, awaitMessageComponent: async () => null };
+      },
+    });
+
+    assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('vg!stats')), true);
+    assert.ok(replies.length > 0, 'the prefix command did not reply');
+
+    const before = replies.length;
+    assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('plain text')), false);
+    assert.strictEqual(replies.length, before, 'a message without the prefix must be ignored');
+
+    await actions.prefixRemove(guild);
+  });
+
+  await check('sticky helpers are exported for reposts', () => {
+    const sticky = require('../utils/sticky');
+    assert.strictEqual(typeof sticky.scheduleSticky, 'function');
+    assert.strictEqual(typeof sticky.consumeExpectedDelete, 'function');
+    assert.strictEqual(sticky.consumeExpectedDelete('000000000000000000'), false);
+  });
+
   /* ---------------------------------------------------------------- */
   /* Slash commands                                                    */
   /* ---------------------------------------------------------------- */
@@ -492,6 +562,8 @@ async function main() {
 
     await runCommand('status');
     await runCommand('stats');
+    await runCommand('prefix', { subcommand: 'view' });
+    await runCommand('resetstats');
     await runCommand('ping');
     await runCommand('owner', { subcommand: 'list' });
     await runCommand('junior', { subcommand: 'list' });
@@ -513,7 +585,7 @@ async function main() {
 
     const commandsToRun = [
       '!help', '!servers', '!status', '!stats', '!ping',
-      '!owner list', '!junior list', '!whitelist view', '!banchannel view',
+      '!prefix view', '!owner list', '!junior list', '!whitelist view', '!banchannel view',
       '!embed view', '!logchannel view', '!resync', '!config export', '!nope',
     ];
     for (const content of commandsToRun) {

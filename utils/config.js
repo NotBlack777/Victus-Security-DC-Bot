@@ -44,6 +44,7 @@ function defaultGuildConfig() {
     logChannelId: null,
     embedChannelId: null,
     embedMessageId: null,
+    prefix: null,
     enabled: false,
     stats: { totalCaught: 0, daily: {}, recent: [] },
     createdAt: now,
@@ -68,6 +69,12 @@ function normalizeIdList(value) {
     if (id && !ids.includes(id)) ids.push(id);
   }
   return ids;
+}
+
+function normalizePrefix(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return /^\S{1,8}$/.test(trimmed) ? trimmed : null;
 }
 
 function normalizeTimestamp(value, fallback) {
@@ -114,6 +121,7 @@ function normalizeGuildConfig(raw) {
     logChannelId: normalizeId(source.logChannelId),
     embedChannelId: normalizeId(source.embedChannelId),
     embedMessageId: normalizeId(source.embedMessageId),
+    prefix: normalizePrefix(source.prefix),
     enabled: source.enabled === true,
     stats: {
       totalCaught: Number.isFinite(totalCaught) && totalCaught > 0 ? Math.floor(totalCaught) : 0,
