@@ -9,7 +9,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 ## What it does
 
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
-- **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), it re-posts itself when deleted, and it shows a live "Caught" counter.
+- **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included, and a purge brings it back. During a rapid burst only the newest copy is posted. It shows a live "Caught" counter.
 - **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
