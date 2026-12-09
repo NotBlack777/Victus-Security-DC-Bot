@@ -25,14 +25,22 @@ module.exports = {
       const config = getGuild(message.guild.id);
       const trapChannel = config.enabled && config.banChannels.includes(message.channelId);
 
-      // Keep the sticky embed at the bottom on EVERY message, trap channels included.
-      // The sticky queue is separate from the trap queue, so a ban never blocks it.
+      // Keep the sticky panel at the bottom on EVERY message, trap channels
+      // included. The sticky queue is separate from the trap queue, so a ban
+      // never blocks the repost.
       const stickyPromise = config.enabled && config.embedChannelId === message.channelId
         ? scheduleSticky(client, message.guild, message.channelId)
         : null;
 
-      // Keep the sticky panel below the newest message.
-      scheduleSticky(client, message.guild, message.channelId);
+      // The trap always wins over a prefix command in a trap channel.
+      if (trapChannel) {
+        await Promise.all([queueTrapMessage(client, message), stickyPromise]);
+        return;
+      }
+
+      await stickyPromise;
+
+      await handlePrefixMessage(client, message);
     } catch (err) {
       console.error(`[messageCreate] ${err?.stack ?? err}`);
     }

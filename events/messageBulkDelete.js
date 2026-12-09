@@ -15,7 +15,7 @@ module.exports = {
       const guildConfig = getConfig().guilds[guildId];
       if (!guildConfig?.embedMessageId) return;
 
-      // A purge (bulk delete) removes the sticky embed without a MessageDelete event.
+      // A purge (bulk delete) removes the sticky panel without a MessageDelete event.
       const purged = list.some((message) => message.id === guildConfig.embedMessageId
         && !consumeExpectedDelete(message.id));
       if (!purged) return;
@@ -23,7 +23,7 @@ module.exports = {
       guildConfig.embedMessageId = null;
       await save();
 
-      // While the trap is OFF the sticky embed is not maintained.
+      // While the trap is OFF the sticky panel is not maintained.
       if (!guildConfig.enabled) return;
 
       const guild = client.guilds.cache.get(guildId)
