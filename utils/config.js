@@ -74,7 +74,10 @@ function normalizeIdList(value) {
 function normalizePrefix(value) {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  return /^\S{1,8}$/.test(trimmed) ? trimmed : null;
+  if (!/^\S{1,8}$/.test(trimmed)) return null;
+  // A leading slash is reserved for slash commands.
+  if (trimmed.startsWith('/')) return null;
+  return trimmed;
 }
 
 function normalizeTimestamp(value, fallback) {

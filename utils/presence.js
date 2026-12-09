@@ -13,10 +13,14 @@ const { getConfig } = require('./config');
  */
 
 const DESCRIPTION_COOLDOWN_MS = 60_000;
+// PATCH /applications/@me is rate limited, so a GET is cached briefly as well.
+const APPLICATION_TTL_MS = 30_000;
 const state = {
   lastDescription: null,
   lastAttemptAt: 0,
   timer: null,
+  application: null,
+  applicationAt: 0,
 };
 
 function anyGuildEnabled() {
@@ -79,18 +83,25 @@ function readPresence(client) {
   return 'UNKNOWN';
 }
 
-async function fetchApplication(client) {
+async function fetchApplication(client, { force = false } = {}) {
+  const now = Date.now();
+  if (!force && state.application && now - state.applicationAt < APPLICATION_TTL_MS) {
+    return state.application;
+  }
   try {
-    return await client.rest.get('/applications/@me');
+    const application = await client.rest.get('/applications/@me');
+    state.application = application;
+    state.applicationAt = now;
+    return application;
   } catch (err) {
     console.warn(`[presence] Could not fetch application info: ${err.message}`);
-    return null;
+    return state.application ?? null;
   }
 }
 
 /** Cache the current description so we do not patch when nothing changed. */
 async function hydrateDescription(client) {
-  const application = await fetchApplication(client);
+  const application = await fetchApplication(client, { force: true });
   if (application && typeof application.description === 'string') {
     state.lastDescription = application.description.trim();
   }
@@ -133,6 +144,8 @@ async function syncDescription(client, description, { force = false } = {}) {
   try {
     await client.rest.patch('/applications/@me', { body: { description } });
     state.lastDescription = description;
+    state.application = { ...(state.application ?? {}), description };
+    state.applicationAt = now;
     return { ok: true, changed: true, scheduled: false, description };
   } catch (err) {
     // Application description edits are heavily rate limited; ignore failures.

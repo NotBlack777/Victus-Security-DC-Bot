@@ -15,8 +15,16 @@ const { SerialQueue } = require('./queue');
 const stickyQueue = new SerialQueue({ delayMs: 200, name: 'sticky' });
 
 // Our own deletes must not trigger the messageDelete handler (it would repost twice).
-const expectedDeletes = new Set();
+// Entries expire so a failed delete can never grow the map forever.
+const EXPECTED_DELETE_TTL = 60_000;
+const expectedDeletes = new Map();
 const pending = new Map();
+
+function rememberExpectedDelete(messageId) {
+  expectedDeletes.set(messageId, Date.now());
+  const timer = setTimeout(() => expectedDeletes.delete(messageId), EXPECTED_DELETE_TTL);
+  if (typeof timer.unref === 'function') timer.unref();
+}
 
 /**
  * True once for a message that this module deletes on purpose.
@@ -94,7 +102,7 @@ async function runRefresh(client, guild, { force = false, moveToBottom = false }
   }
 
   // Push the embed back to the bottom after trap activity.
-  expectedDeletes.add(message.id);
+  rememberExpectedDelete(message.id);
   await message.delete().catch(() => {});
   return postEmbed(client, guild, channel, config);
 }
@@ -149,7 +157,7 @@ async function removeEmbed(guild) {
     if (channel) {
       const message = await channel.messages.fetch(config.embedMessageId).catch(() => null);
       if (message) {
-        expectedDeletes.add(message.id);
+        rememberExpectedDelete(message.id);
         deleted = await message.delete().then(() => true).catch(() => false);
       }
     }
