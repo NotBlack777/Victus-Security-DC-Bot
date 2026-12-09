@@ -200,7 +200,7 @@ function initConfig() {
     config = normalizeConfig(source);
   }
 
-  return { warnings, fresh, config };
+  return { warnings, fresh };
 }
 
 function getConfig() {
@@ -209,11 +209,7 @@ function getConfig() {
 }
 
 function getGlobal() {
-  const store = getConfig();
-  if (!isPlainObject(store.global)) store.global = { owners: [], juniors: [] };
-  if (!Array.isArray(store.global.owners)) store.global.owners = [];
-  if (!Array.isArray(store.global.juniors)) store.global.juniors = [];
-  return store.global;
+  return getConfig().global;
 }
 
 /**
@@ -223,14 +219,8 @@ function getGlobal() {
 function getGuild(guildId) {
   const store = getConfig();
   const id = String(guildId);
-  if (!isPlainObject(store.guilds)) store.guilds = {};
-  if (!isPlainObject(store.guilds[id])) store.guilds[id] = defaultGuildConfig();
+  if (!store.guilds[id]) store.guilds[id] = defaultGuildConfig();
   return store.guilds[id];
-}
-
-function hasGuild(guildId) {
-  const store = getConfig();
-  return isPlainObject(store.guilds) && isPlainObject(store.guilds[String(guildId)]);
 }
 
 function touch(guildConfig) {
@@ -338,13 +328,10 @@ module.exports = {
   getConfig,
   getGlobal,
   getGuild,
-  hasGuild,
   touch,
   save,
-  defaultGuildConfig,
   normalizeConfig,
   recordCatch,
   caughtToday,
   caughtThisWeek,
-  utcDayKey,
 };

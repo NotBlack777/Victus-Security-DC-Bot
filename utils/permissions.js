@@ -23,16 +23,21 @@ const REQUIRED_CHANNEL_PERMISSIONS = [
 ];
 
 /**
- * Full permission + hierarchy check for one guild.
+ * Permission + hierarchy check for one guild.
  * Administrator satisfies the individual permission checks, but never the
  * role hierarchy: a member whose top role is at or above the bot's top role
  * cannot be banned.
+ *
+ * The member scan is the expensive part (one full member fetch), so it only
+ * runs when `deep` is true. Startup uses a shallow check while the trap is OFF.
+ * @param {import('discord.js').Guild} guild
+ * @param {{ deep?: boolean }} options
  */
-async function runPermissionCheck(guild) {
+async function runPermissionCheck(guild, { deep = true } = {}) {
   const issues = [];
   const warnings = [];
 
-  const me = await guild.members.fetchMe().catch(() => guild.members.me ?? null);
+  const me = guild.members.me ?? await guild.members.fetchMe().catch(() => null);
   if (!me) {
     return {
       guildId: guild.id,
@@ -40,6 +45,7 @@ async function runPermissionCheck(guild) {
       ok: false,
       admin: false,
       botTopRole: null,
+      deep,
       issues: ['The bot member could not be resolved in this server.'],
       warnings: [],
       blockedMembers: [],
@@ -85,31 +91,32 @@ async function runPermissionCheck(guild) {
     }
   }
 
-  let members;
-  try {
-    members = await guild.members.fetch({ withPresences: false });
-  } catch (err) {
-    members = guild.members.cache;
-    warnings.push(`Could not fetch the full member list (${err.message}); the hierarchy check used cached members only.`);
-  }
-
   const botTopRole = me.roles.highest;
-  const blocked = [...members.values()].filter((member) => (
-    member.id !== me.id
-    && member.id !== guild.ownerId
-    && !member.user?.bot
-    && member.roles.highest.position >= botTopRole.position
-  ));
+  let blocked = [];
 
-  if (botTopRole.position <= 1) {
-    warnings.push(`My highest role (${botTopRole.name}) is below every custom role. Move my role above the roles of members I need to ban.`);
-  }
-  if (blocked.length > 0) {
-    const names = blocked.slice(0, 8).map((member) => member.user?.username ?? member.id).join(', ');
-    warnings.push(`${blocked.length} member(s) have a role at or above my highest role (${botTopRole.name}) and cannot be banned, so the trap will skip them: ${truncate(names, 300)}${blocked.length > 8 ? ', …' : ''}`);
-  }
-  if (guild.ownerId) {
-    warnings.push('The server owner can never be banned; the trap skips them by design.');
+  if (deep) {
+    let members;
+    try {
+      members = await guild.members.fetch({ withPresences: false });
+    } catch (err) {
+      members = guild.members.cache;
+      warnings.push(`Could not fetch the full member list (${err.message}); the hierarchy check used cached members only.`);
+    }
+
+    blocked = [...members.values()].filter((member) => (
+      member.id !== me.id
+      && member.id !== guild.ownerId
+      && !member.user?.bot
+      && member.roles.highest.position >= botTopRole.position
+    ));
+
+    if (botTopRole.position <= 1) {
+      warnings.push(`My highest role (${botTopRole.name}) is below every custom role. Move my role above the roles of members I need to ban.`);
+    }
+    if (blocked.length > 0) {
+      const names = blocked.slice(0, 8).map((member) => member.user?.username ?? member.id).join(', ');
+      warnings.push(`${blocked.length} member(s) have a role at or above my highest role (${botTopRole.name}) and cannot be banned, so the trap will skip them: ${truncate(names, 300)}${blocked.length > 8 ? ', …' : ''}`);
+    }
   }
 
   return {
@@ -118,6 +125,7 @@ async function runPermissionCheck(guild) {
     ok: issues.length === 0,
     admin,
     botTopRole: botTopRole.name,
+    deep,
     issues,
     warnings,
     blockedMembers: blocked.slice(0, 25).map((member) => member.id),
@@ -134,9 +142,4 @@ async function sendPermissionReport(client, report) {
   return dmSuperOwner(client, { embeds: [permissionEmbed(report)] });
 }
 
-module.exports = {
-  REQUIRED_PERMISSIONS,
-  REQUIRED_CHANNEL_PERMISSIONS,
-  runPermissionCheck,
-  sendPermissionReport,
-};
+module.exports = { runPermissionCheck, sendPermissionReport };

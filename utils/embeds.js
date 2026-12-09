@@ -89,7 +89,7 @@ function trapEmbed(client, count) {
 /**
  * DM sent to a caught user before the soft ban.
  */
-function removalDmEmbed(client, guild, inviteUrl) {
+function removalDmEmbed(guild, inviteUrl) {
   const lines = [
     `You posted a message in **${guild.name}** and were removed automatically.`,
     '',
@@ -150,7 +150,9 @@ function permissionEmbed(report) {
 
   embed.addFields({
     name: 'Hierarchy note',
-    value: 'Administrator does not override role hierarchy. Members whose highest role is at or above the bot\'s highest role are skipped, and the server owner is always skipped.',
+    value: report.deep === false
+      ? 'The member role hierarchy was not scanned because the trap is OFF. Run `/permcheck` for the full scan.'
+      : 'Administrator does not override role hierarchy. Members whose highest role is at or above the bot\'s highest role are skipped, and the server owner is always skipped.',
   });
 
   return withFooter(embed, `${FOOTER} • ${new Date().toUTCString()}`);
@@ -334,7 +336,7 @@ function serversEmbed(client) {
     .setTimestamp();
 }
 
-function trapLogEmbed({ guild, author, member, snapshot, banned, banError, unbanned, unbanError, dmDelivered }) {
+function trapLogEmbed({ guild, author, member, snapshot, banned, banError, unbanned, unbanError, dmDelivered, skipped }) {
   const created = author.createdTimestamp;
   const joined = member?.joinedTimestamp;
   const ageDays = Number.isFinite(created) ? Math.max(0, Math.floor((Date.now() - created) / 86400000)) : null;
@@ -352,7 +354,7 @@ function trapLogEmbed({ guild, author, member, snapshot, banned, banError, unban
   ];
 
   const embed = base(banned ? COLORS.danger : COLORS.warning)
-    .setTitle('🪤 Security trap triggered')
+    .setTitle(skipped ? '⚠️ Security trap skipped' : '🪤 Security trap triggered')
     .addFields(
       { name: 'User', value: `${author.username}\n\`${author.id}\``, inline: true },
       {
@@ -376,12 +378,19 @@ function trapLogEmbed({ guild, author, member, snapshot, banned, banError, unban
         name: 'Attachments / links',
         value: truncate([...attachmentLines, ...links].join('\n') || '*none*', 900),
       },
-      { name: 'Result', value: resultLines.join('\n') },
+      skipped ? { name: 'Skip reason', value: truncate(skipped, 900) } : { name: 'Result', value: resultLines.join('\n') },
     )
     .setFooter({ text: `${guild.name} • ${FOOTER}` })
     .setTimestamp();
 
   return embed;
+}
+
+function peopleEmbed({ title, people, empty }) {
+  const description = people.length > 0
+    ? people.map((person, index) => `**${index + 1}.** <@${person.id}> (\`${person.id}\`) — ${person.username}`).join('\n')
+    : empty;
+  return infoEmbed(`${title} (${people.length})`, description);
 }
 
 module.exports = {
@@ -403,5 +412,6 @@ module.exports = {
   statsEmbed,
   helpEmbed,
   serversEmbed,
+  peopleEmbed,
   trapLogEmbed,
 };

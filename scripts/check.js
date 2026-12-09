@@ -31,6 +31,9 @@ const actions = require('../utils/actions');
 const { SerialQueue } = require('../utils/queue');
 const { getTier, hasTier } = require('../utils/tiers');
 const { runTrap } = require('../utils/trap');
+const { handleDirectMessage } = require('../utils/dmCommands');
+const interactionEvent = require('../events/interactionCreate');
+const { ChannelType } = require('discord.js');
 
 const CONFIG_FILES = [config.CONFIG_PATH, config.BACKUP_PATH];
 
@@ -44,9 +47,22 @@ async function main() {
   removeConfigFiles();
 
   const fakeClient = {
-    user: { id: '999999999999999999', username: 'SecurityBot', displayAvatarURL: () => null },
+    user: {
+      id: '999999999999999999',
+      username: 'SecurityBot',
+      displayAvatarURL: () => null,
+      setPresence: () => {},
+    },
     uptime: 12345,
     ws: { ping: 42 },
+    rest: {
+      get: async () => ({ description: '🔴 Status: OFF' }),
+      patch: async () => ({}),
+    },
+    users: {
+      cache: new Map(),
+      fetch: async (id) => ({ id, username: `user-${id}`, send: async () => {} }),
+    },
     guilds: { cache: new Map([['111111111111111111', { id: '111111111111111111', name: 'Test Guild', memberCount: 12 }]]) },
     shard: null,
   };
@@ -160,8 +176,57 @@ async function main() {
     memberCount: 12,
     roles: { cache: roleCache, fetch: async (id) => roleCache.get(id) ?? null },
     channels: { cache: channelCache, fetch: async (id) => channelCache.get(id) ?? null },
-    members: { me, fetchMe: async () => me, fetch: async () => null },
+    members: { me, fetchMe: async () => me, fetch: async () => new Map() },
   };
+
+  fakeClient.commands = commands;
+  fakeClient.guilds.cache.set(guild.id, guild);
+
+  /* ---------------------------------------------------------------- */
+  /* Fake interaction harness                                          */
+  /* ---------------------------------------------------------------- */
+
+  function makeInteraction({ commandName = 'status', subcommand = null, options = {}, user = null } = {}) {
+    const sent = [];
+    const interaction = {
+      commandName,
+      user: user ?? { id: process.env.SUPER_OWNER_ID, username: 'owner', send: async () => {} },
+      guild,
+      guildId: guild.id,
+      customId: '',
+      createdTimestamp: Date.now(),
+      deferred: false,
+      replied: false,
+      inGuild: () => true,
+      isChatInputCommand: () => true,
+      isButton: () => false,
+      isRepliable: () => true,
+      options: {
+        getSubcommand: () => subcommand,
+        getString: (name) => options[name] ?? null,
+        getChannel: (name) => options[name] ?? null,
+        getRole: (name) => options[name] ?? null,
+        getUser: (name) => options[name] ?? null,
+      },
+      reply: async (payload) => { sent.push(payload); interaction.replied = true; return payload; },
+      deferReply: async () => { interaction.deferred = true; },
+      deferUpdate: async () => { interaction.deferred = true; },
+      editReply: async (payload) => { sent.push(payload); interaction.replied = true; return payload; },
+      followUp: async (payload) => { sent.push(payload); return payload; },
+      fetchReply: async () => null,
+      update: async () => {},
+    };
+    return { interaction, sent };
+  }
+
+  async function runCommand(name, config = {}) {
+    const command = commands.get(name);
+    assert.ok(command, `missing /${name}`);
+    const { interaction, sent } = makeInteraction({ commandName: name, ...config });
+    await command.execute(interaction, { client: fakeClient, tier: 'super' });
+    assert.ok(sent.length > 0, `/${name} returned no reply`);
+    return sent;
+  }
 
   await check('whitelist add rejects duplicates and missing roles', async () => {
     const added = await actions.whitelistAdd(guild, roleId);
@@ -207,13 +272,15 @@ async function main() {
 
   await check('junior and owner management guards', async () => {
     const client = { users: { cache: new Map(), fetch: async (id) => ({ id, username: `user-${id}` }) } };
-    const added = await actions.addJunior(client, '777777777777777777');
+    const added = await actions.addPerson(client, 'junior', '777777777777777777');
     assert.strictEqual(added.ok, true, added.message);
-    assert.strictEqual((await actions.addJunior(client, '777777777777777777')).ok, false);
-    assert.strictEqual((await actions.removeJunior(client, '777777777777777777')).ok, true);
-    assert.strictEqual((await actions.addOwner(client, '777777777777777777')).ok, true);
-    assert.strictEqual((await actions.addOwner(client, process.env.SUPER_OWNER_ID)).ok, false);
-    assert.strictEqual((await actions.removeOwner(client, '777777777777777777')).ok, true);
+    assert.strictEqual((await actions.addPerson(client, 'junior', '777777777777777777')).ok, false);
+    assert.strictEqual((await actions.removePerson('junior', '777777777777777777')).ok, true);
+    assert.strictEqual((await actions.addPerson(client, 'owner', '777777777777777777')).ok, true);
+    assert.strictEqual((await actions.addPerson(client, 'owner', process.env.SUPER_OWNER_ID)).ok, false);
+    assert.strictEqual((await actions.removePerson('owner', '777777777777777777')).ok, true);
+    const listed = await actions.listPeople(client, 'owner');
+    assert.deepStrictEqual(listed.people, []);
   });
 
   /* ---------------------------------------------------------------- */
@@ -387,6 +454,101 @@ async function main() {
     };
     const result = await runTrap(fakeClient, message);
     assert.strictEqual(result, null);
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Slash commands                                                    */
+  /* ---------------------------------------------------------------- */
+
+  await check('whitelist, banchannel, logchannel commands reply', async () => {
+    await runCommand('whitelist', { subcommand: 'add', options: { role } });
+    await runCommand('whitelist', { subcommand: 'view' });
+    // Removing the last role opens the confirm prompt (no button is pressed here).
+    await runCommand('whitelist', { subcommand: 'remove', options: { role } });
+    await actions.whitelistRemove(guild, roleId, { force: true });
+
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.banChannels = [];
+    await runCommand('banchannel', { subcommand: 'set', options: { channel } });
+    await runCommand('banchannel', { subcommand: 'view' });
+
+    await runCommand('logchannel', { subcommand: 'set', options: { channel } });
+    await runCommand('logchannel', { subcommand: 'view' });
+    await runCommand('logchannel', { subcommand: 'remove' });
+    assert.strictEqual(config.getGuild(guild.id).logChannelId, null);
+
+    await runCommand('embed', { subcommand: 'send', options: { channel } });
+    await runCommand('embed', { subcommand: 'view' });
+    await runCommand('embed', { subcommand: 'remove' });
+    await actions.embedRemove(guild);
+    assert.strictEqual(config.getGuild(guild.id).embedMessageId, null);
+  });
+
+  await check('toggle, status, stats, ping and people commands reply', async () => {
+    await runCommand('toggle', { options: { state: 'on' } });
+    assert.strictEqual(config.getGuild(guild.id).enabled, true);
+    await runCommand('toggle', { options: { state: 'off' } });
+    assert.strictEqual(config.getGuild(guild.id).enabled, false);
+
+    await runCommand('status');
+    await runCommand('stats');
+    await runCommand('ping');
+    await runCommand('owner', { subcommand: 'list' });
+    await runCommand('junior', { subcommand: 'list' });
+    await runCommand('permcheck');
+  });
+
+  await check('Super Owner DM commands reply and strangers are ignored', async () => {
+    const sent = [];
+    const channel = { type: ChannelType.DM, awaitMessages: async () => new Map() };
+    const dm = (content, authorId = process.env.SUPER_OWNER_ID) => ({
+      author: { id: authorId, bot: false },
+      channel,
+      content,
+      reply: async (payload) => {
+        sent.push(payload);
+        return { id: '1', createdTimestamp: Date.now(), edit: async () => {} };
+      },
+    });
+
+    const commandsToRun = [
+      '!help', '!servers', '!status', '!stats', '!ping',
+      '!owner list', '!junior list', '!whitelist view', '!banchannel view',
+      '!embed view', '!logchannel view', '!resync', '!config export', '!nope',
+    ];
+    for (const content of commandsToRun) {
+      const before = sent.length;
+      await handleDirectMessage(fakeClient, dm(content));
+      assert.ok(sent.length > before, `${content} returned no reply`);
+    }
+
+    const before = sent.length;
+    await handleDirectMessage(fakeClient, dm('!help', '123456789012345678'));
+    assert.strictEqual(sent.length, before, 'unknown DM authors must be ignored');
+  });
+
+  await check('interaction event routes commands, permissions and the resync button', async () => {
+    const allowed = makeInteraction({ commandName: 'status' });
+    await interactionEvent.execute(fakeClient, allowed.interaction);
+    assert.ok(allowed.sent.length > 0, '/status through the event did not reply');
+
+    const stranger = makeInteraction({
+      commandName: 'status',
+      user: { id: '123456789012345678', username: 'stranger', send: async () => {} },
+    });
+    await interactionEvent.execute(fakeClient, stranger.interaction);
+    assert.ok(stranger.sent.length > 0, 'a member without a tier must get a reply');
+
+    const unknown = makeInteraction({ commandName: 'does-not-exist' });
+    await interactionEvent.execute(fakeClient, unknown.interaction);
+    assert.ok(unknown.sent.length > 0, 'an unknown command must get a reply');
+
+    const button = makeInteraction();
+    button.interaction.isChatInputCommand = () => false;
+    button.interaction.isButton = () => true;
+    button.interaction.customId = `status:resync:${guild.id}`;
+    await interactionEvent.execute(fakeClient, button.interaction);
+    assert.ok(button.sent.length > 0, 'the resync button did not reply');
   });
 
   /* ---------------------------------------------------------------- */

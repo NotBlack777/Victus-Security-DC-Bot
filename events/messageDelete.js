@@ -8,23 +8,20 @@ module.exports = {
   name: Events.MessageDelete,
   async execute(client, message) {
     try {
-      if (!message?.id) return;
+      if (!message?.id || !message.guildId) return;
 
-      const config = getConfig();
-      for (const [guildId, guildConfig] of Object.entries(config.guilds)) {
-        if (guildConfig.embedMessageId !== message.id) continue;
+      const guildConfig = getConfig().guilds[message.guildId];
+      if (!guildConfig || guildConfig.embedMessageId !== message.id) return;
 
-        guildConfig.embedMessageId = null;
-        await save();
+      guildConfig.embedMessageId = null;
+      await save();
 
-        // While the trap is OFF the sticky embed is not maintained.
-        if (!guildConfig.enabled) return;
+      // While the trap is OFF the sticky embed is not maintained.
+      if (!guildConfig.enabled) return;
 
-        const guild = client.guilds.cache.get(guildId)
-          ?? await client.guilds.fetch(guildId).catch(() => null);
-        if (guild) await refreshSticky(client, guild, { force: true, moveToBottom: true });
-        return;
-      }
+      const guild = client.guilds.cache.get(message.guildId)
+        ?? await client.guilds.fetch(message.guildId).catch(() => null);
+      if (guild) await refreshSticky(client, guild, { force: true, moveToBottom: true });
     } catch (err) {
       console.error(`[messageDelete] ${err?.stack ?? err}`);
     }

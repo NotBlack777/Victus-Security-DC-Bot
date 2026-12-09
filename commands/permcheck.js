@@ -1,9 +1,8 @@
 'use strict';
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
-const { runPermissionCheck, permissionEmbed } = require('../utils/permissions');
-const { successEmbed, warningEmbed, errorEmbed } = require('../utils/embeds');
-const { truncate } = require('../utils/format');
+const { runPermissionCheck } = require('../utils/permissions');
+const { permissionEmbed, successEmbed, warningEmbed } = require('../utils/embeds');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -18,6 +17,7 @@ module.exports = {
 
     const report = await runPermissionCheck(interaction.guild);
     const embed = permissionEmbed(report);
+    const clean = report.ok && report.warnings.length === 0;
 
     // The report goes to the person who ran the command.
     let delivered = false;
@@ -28,26 +28,18 @@ module.exports = {
       console.warn(`[permcheck] Could not DM ${interaction.user.id}: ${err.message}`);
     }
 
-    if (delivered) {
-      const summary = report.ok && report.warnings.length === 0
-        ? 'The permission check passed. The full report was sent to your DMs.'
-        : 'The permission check found issues or warnings. The full report was sent to your DMs.';
-      const embedResult = report.ok && report.warnings.length === 0
-        ? successEmbed(summary)
-        : warningEmbed(summary);
-      await interaction.editReply({ embeds: [embedResult] });
+    if (!delivered) {
+      // Keep the report ephemeral so it never reaches a server channel.
+      await interaction.editReply({
+        content: 'I could not DM you, so the report is shown here (visible only to you).',
+        embeds: [embed],
+      });
       return;
     }
 
-    // DM failed: keep the report ephemeral so it never reaches a server channel.
-    const fallback = [
-      'I could not DM you, so the report is shown here (visible only to you).',
-      '',
-      ...report.issues.map((issue) => `❌ ${issue}`),
-      ...report.warnings.map((warning) => `⚠️ ${warning}`),
-    ];
-    await interaction.editReply({
-      embeds: [report.ok ? warningEmbed(truncate(fallback.join('\n'), 3500), 'Permission report (DM failed)') : errorEmbed(truncate(fallback.join('\n'), 3500), 'Permission report (DM failed)')],
-    });
+    const summary = clean
+      ? 'The permission check passed. The full report was sent to your DMs.'
+      : 'The permission check found issues or warnings. The full report was sent to your DMs.';
+    await interaction.editReply({ embeds: [clean ? successEmbed(summary) : warningEmbed(summary)] });
   },
 };

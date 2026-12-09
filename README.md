@@ -46,7 +46,7 @@ Works on a phone. The sections below explain each step.
 8. Upload the files (or clone the repo); `package.json` and `index.js` at the server root.
 9. Startup command: `node index.js`.
 10. Variables tab → add:
-    `DISCORD_TOKEN`, `CLIENT_ID`, `SUPER_OWNER_ID`,
+    `DISCORD_TOKEN`, `SUPER_OWNER_ID`,
     plus `GUILD_ID` (your server ID) and `INVITE_URL` if you have them.
 11. Node **18.20+** (20/22 best). Start the server.
 12. Logs must end with `[ready] Startup complete.`
@@ -68,7 +68,7 @@ Works on a phone. The sections below explain each step.
 17. Post in the trap channel from an alt account.
     Expect: DM, immediate unban, log entry, `/stats` = 1.
 
-> GitHub Actions secrets stay in GitHub — they never reach FeatherPanel. Put the same four values in the panel's variables.
+> GitHub Actions secrets stay in GitHub — they never reach FeatherPanel. Put the same values in the panel's variables. `CLIENT_ID` and `CLIENT_SECRET` are not used at all.
 
 ---
 
@@ -79,7 +79,7 @@ Works on a phone. The sections below explain each step.
 3. **Bot** tab → enable:
    - `SERVER MEMBERS INTENT`
    - `MESSAGE CONTENT INTENT`
-4. **OAuth2 → General** → copy the **Application ID** (this is `CLIENT_ID`).
+4. **OAuth2 → General** → copy the **Application ID** for the invite link. The bot reads its own ID at login, so no variable is needed.
 5. Invite the bot with Administrator (`permissions=8`):
 
    ```
@@ -102,7 +102,6 @@ Edit `.env`:
 | Variable         | Required | Purpose                                                                 |
 | ---------------- | :------: | ----------------------------------------------------------------------- |
 | `DISCORD_TOKEN`  |    yes   | Bot token from the Developer Portal                                     |
-| `CLIENT_ID`      |    yes   | Application ID (used for slash command registration)                    |
 | `SUPER_OWNER_ID` |    yes   | Your Discord user ID — full access, cannot be removed, receives warnings |
 | `GUILD_ID`       |    no    | Register slash commands instantly in this guild (otherwise global)      |
 | `INVITE_URL`     |    no    | Invite link included in the soft-ban DM so users can rejoin             |
@@ -287,7 +286,7 @@ The bot needs no inbound ports and opens no web server.
 
 | Symptom | Fix |
 | ------- | --- |
-| Slash commands do not appear | Check `CLIENT_ID`; with no `GUILD_ID` global commands can take up to an hour. Re-invite with the `applications.commands` scope. |
+| Slash commands do not appear | Set `GUILD_ID` for instant registration; without it global commands can take up to an hour. Re-invite with the `applications.commands` scope. |
 | "Missing Access" / commands do nothing | The bot needs Administrator, or the individual permissions listed above, in the trap channels. Run `/permcheck`. |
 | Trap does not ban anyone | The trap must be **ON** (`/toggle on`), the channel must be a ban channel, and the author must not have a whitelisted role. Check the log channel for "skipped" entries. |
 | Bans fail for some members | Role hierarchy: move the bot's highest role above those members. Administrator does not bypass hierarchy. |
@@ -305,7 +304,7 @@ index.js                 entry point, intents/partials, module loading, login, f
 commands/                slash commands (whitelist, banchannel, embed, toggle, status,
                          ping, stats, logchannel, owner, junior, permcheck)
 events/                  ready, interactionCreate, messageCreate, guildCreate,
-                         messageDelete, shardResume, shardReady, error
+                         messageDelete, error
 utils/
   actions.js             shared logic used by slash and DM commands
   config.js              atomic JSON persistence, validation, backup, counters
