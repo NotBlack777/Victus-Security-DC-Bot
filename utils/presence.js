@@ -29,7 +29,7 @@ function globalLabel() {
 }
 
 function presenceText(enabled) {
-  return `Security Trap: ${enabled ? '🟢 ON' : '🔴 OFF'}`;
+  return `Security Trap: ${presenceBadge(enabled ? 'ON' : 'OFF')}`;
 }
 
 /** Display label for a presence state reported by applyPresence/readPresence. */
@@ -151,7 +151,7 @@ async function syncApplication(client, { force = false } = {}) {
   const presenceLabel = applyPresence(client, enabled);
   const description = desiredDescription(enabled);
   const descriptionResult = await syncDescription(client, description, { force });
-  return { enabled, presenceLabel, description, descriptionResult };
+  return { enabled, presenceLabel, descriptionResult };
 }
 
 module.exports = {
@@ -160,7 +160,6 @@ module.exports = {
   presenceBadge,
   describeSync,
   desiredDescription,
-  applyPresence,
   readPresence,
   fetchApplication,
   hydrateDescription,

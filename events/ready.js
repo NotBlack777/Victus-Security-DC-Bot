@@ -35,8 +35,9 @@ module.exports = {
 
     for (const guild of client.guilds.cache.values()) {
       try {
-        getGuild(guild.id);
-        const report = await runPermissionCheck(guild);
+        const config = getGuild(guild.id);
+        // The full member scan only matters while the trap can ban members.
+        const report = await runPermissionCheck(guild, { deep: config.enabled });
         await sendPermissionReport(client, report);
         await refreshSticky(client, guild, { force: false });
       } catch (err) {

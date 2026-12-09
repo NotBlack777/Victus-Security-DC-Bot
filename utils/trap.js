@@ -1,7 +1,7 @@
 'use strict';
 
 const { getGuild, recordCatch, save } = require('./config');
-const { COLORS, trapLogEmbed, removalDmEmbed } = require('./embeds');
+const { trapLogEmbed, removalDmEmbed } = require('./embeds');
 const { SerialQueue, sleep } = require('./queue');
 const { refreshSticky } = require('./sticky');
 const { dmSuperOwner } = require('./notify');
@@ -82,19 +82,13 @@ async function runTrap(client, message) {
   if (guild.ownerId === author.id) {
     return skipCatch(client, config, guild, author, snapshot, 'The author is the server owner and can never be banned.');
   }
-  const me = guild.members.me ?? await guild.members.fetchMe().catch(() => null);
-  if (!me) {
-    return skipCatch(client, config, guild, author, snapshot, 'The bot member could not be resolved in this guild.');
-  }
-  if (me.roles.highest.comparePositionTo(member.roles.highest) <= 0) {
-    return skipCatch(client, config, guild, author, snapshot, `The member's top role (${member.roles.highest.name}) is at or above the bot's top role (${me.roles.highest.name}); Administrator does not override role hierarchy.`);
-  }
+  // bannable is false when the bot lacks Ban Members or the member's top role is at or above the bot's.
   if (!member.bannable) {
-    return skipCatch(client, config, guild, author, snapshot, 'Discord reports member.bannable = false for this member.');
+    return skipCatch(client, config, guild, author, snapshot, 'Discord reports this member as not bannable (role hierarchy or a missing Ban Members permission).');
   }
 
   // 1. DM first so the user learns what happened before they lose access.
-  const dmDelivered = await sendRemovalDm(client, author, guild);
+  const dmDelivered = await sendRemovalDm(author, guild);
 
   // 2. Ban and wipe 7 days of messages across every channel.
   let banned = false;
@@ -165,10 +159,10 @@ async function runTrap(client, message) {
   return { userId: author.id, banned, unbanned, dmDelivered };
 }
 
-async function sendRemovalDm(client, author, guild) {
+async function sendRemovalDm(author, guild) {
   const inviteUrl = (process.env.INVITE_URL || '').trim();
   try {
-    await author.send({ embeds: [removalDmEmbed(client, guild, inviteUrl || null)] });
+    await author.send({ embeds: [removalDmEmbed(guild, inviteUrl || null)] });
     return true;
   } catch (err) {
     // Closed DMs are expected; ignore and continue.
@@ -198,19 +192,10 @@ async function sendTrapLog(client, config, guild, data) {
   if (!channel) return;
 
   const embed = trapLogEmbed({ guild, ...data });
-  if (data.skipped) {
-    embed.setColor(COLORS.warning);
-    embed.setTitle('⚠️ Security trap skipped');
-    embed.addFields({ name: 'Skip reason', value: truncate(data.skipped, 900) });
-  }
 
   await channel.send({ embeds: [embed] }).catch((err) => {
     console.error(`[trap] Could not write log to ${channel.id}: ${err.message}`);
   });
 }
 
-function queueSize() {
-  return trapQueue.pending;
-}
-
-module.exports = { queueTrapMessage, runTrap, queueSize, DELETE_SECONDS };
+module.exports = { queueTrapMessage, runTrap };

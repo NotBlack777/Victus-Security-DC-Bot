@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
-const { successEmbed, errorEmbed, infoEmbed } = require('../utils/embeds');
+const { successEmbed, errorEmbed, peopleEmbed } = require('../utils/embeds');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -33,18 +33,15 @@ module.exports = {
     const subcommand = interaction.options.getSubcommand();
 
     if (subcommand === 'list') {
-      const result = await actions.listOwners(client);
-      const description = result.people.length > 0
-        ? result.people.map((person, index) => `**${index + 1}.** <@${person.id}> (\`${person.id}\`) — ${person.username}`).join('\n')
-        : 'No added owners.';
-      await interaction.reply({ embeds: [infoEmbed(`Added Owners (${result.people.length})`, description)], flags: MessageFlags.Ephemeral });
+      const result = await actions.listPeople(client, 'owner');
+      await interaction.reply({ embeds: [peopleEmbed(result)], flags: MessageFlags.Ephemeral });
       return;
     }
 
     const user = interaction.options.getUser('user', true);
     const result = subcommand === 'add'
-      ? await actions.addOwner(client, user.id)
-      : await actions.removeOwner(client, user.id);
+      ? await actions.addPerson(client, 'owner', user.id)
+      : await actions.removePerson('owner', user.id);
 
     await interaction.reply({
       embeds: [result.ok ? successEmbed(result.message) : errorEmbed(result.message)],

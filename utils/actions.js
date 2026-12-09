@@ -2,7 +2,7 @@
 
 /**
  * Shared actions. Every slash command and every Super Owner DM command calls
- * into this module so the behaviour is identical in both places.
+ * into this module, so the behaviour is identical in both places.
  *
  * Result convention:
  *   { ok: boolean, message: string, needsConfirm?: boolean, ...extra }
@@ -20,34 +20,54 @@ const {
 const { fetchTextChannel, fetchRole, fetchUser, cleanId } = require('./resolve');
 const { refreshSticky, sendEmbed, removeEmbed } = require('./sticky');
 const presence = require('./presence');
-const { runPermissionCheck } = require('./permissions');
+const { runPermissionCheck, sendPermissionReport } = require('./permissions');
 const { truncate } = require('./format');
 
 const ok = (message, extra = {}) => ({ ok: true, message, ...extra });
 const fail = (message, extra = {}) => ({ ok: false, message, ...extra });
 
+const superOwnerId = () => (process.env.SUPER_OWNER_ID || '').trim();
+
+/* -------------------------------------------------------------------------- */
+/* Stale entry cleanup                                                         */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Drop the configured IDs that no longer resolve.
+ * @param {string[]} ids
+ * @param {(id: string) => Promise<unknown>} stillExists
+ * @returns {Promise<{ kept: string[], removed: string[] }>}
+ */
+async function pruneDeleted(ids, stillExists) {
+  const kept = [];
+  const removed = [];
+  for (const id of ids) {
+    if (await stillExists(id)) kept.push(id);
+    else removed.push(id);
+  }
+  return { kept, removed };
+}
+
+async function cleanupList(guildConfig, field, stillExists) {
+  const { kept, removed } = await pruneDeleted(guildConfig[field], stillExists);
+  if (removed.length > 0) {
+    guildConfig[field] = kept;
+    touch(guildConfig);
+    await save();
+  }
+  return removed;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Whitelist                                                                   */
 /* -------------------------------------------------------------------------- */
 
-async function cleanupWhitelistRoles(guild) {
-  const config = getGuild(guild.id);
-  const kept = [];
-  const removed = [];
-
-  for (const roleId of config.whitelistRoles) {
-    let role = guild.roles.cache.get(roleId);
-    if (!role) role = await guild.roles.fetch(roleId).catch(() => null);
-    if (role) kept.push(roleId);
-    else removed.push(roleId);
-  }
-
-  if (removed.length > 0) {
-    config.whitelistRoles = kept;
-    touch(config);
-    await save();
-  }
-  return removed;
+function cleanupWhitelistRoles(guild) {
+  return cleanupList(
+    getGuild(guild.id),
+    'whitelistRoles',
+    (id) => guild.roles.cache.get(id) ?? guild.roles.fetch(id).catch(() => null),
+  );
 }
 
 async function whitelistAdd(guild, roleId) {
@@ -106,23 +126,12 @@ async function whitelistView(guild) {
 /* Ban channels                                                                */
 /* -------------------------------------------------------------------------- */
 
-async function cleanupBanChannels(guild) {
-  const config = getGuild(guild.id);
-  const kept = [];
-  const removed = [];
-
-  for (const channelId of config.banChannels) {
-    const channel = await fetchTextChannel(guild, channelId);
-    if (channel) kept.push(channel.id);
-    else removed.push(channelId);
-  }
-
-  if (removed.length > 0) {
-    config.banChannels = kept;
-    touch(config);
-    await save();
-  }
-  return removed;
+function cleanupBanChannels(guild) {
+  return cleanupList(
+    getGuild(guild.id),
+    'banChannels',
+    (id) => fetchTextChannel(guild, id),
+  );
 }
 
 async function banChannelSet(guild, channelId) {
@@ -257,7 +266,7 @@ async function embedRemove(guild) {
 async function embedView(guild) {
   const config = getGuild(guild.id);
   if (!config.embedChannelId) {
-    return { ok: true, channelId: null, messageId: null, exists: false, message: 'No trap embed configured. Use `/embed send`.' };
+    return { ok: true, channelId: null, message: 'No trap embed configured. Use `/embed send`.' };
   }
 
   let exists = false;
@@ -269,8 +278,6 @@ async function embedView(guild) {
   return {
     ok: true,
     channelId: config.embedChannelId,
-    messageId: config.embedMessageId,
-    exists,
     message: [
       `Channel: <#${config.embedChannelId}>`,
       `Message ID: ${config.embedMessageId ? `\`${config.embedMessageId}\`` : '*missing*'}`,
@@ -296,7 +303,6 @@ async function setEnabled(client, guild, enabled) {
   if (config.enabled) {
     report = await runPermissionCheck(guild);
     if (!report.ok || report.warnings.length > 0) {
-      const { sendPermissionReport } = require('./permissions');
       await sendPermissionReport(client, report);
     }
     await refreshSticky(client, guild, { force: true });
@@ -354,94 +360,75 @@ async function buildStatsReport(guild) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Owners and junior admins (Super Owner only)                                 */
+/* Added Owners and Junior Admins                                              */
 /* -------------------------------------------------------------------------- */
 
-async function listPeople(client, ids) {
-  return Promise.all(ids.map(async (id) => {
+const PEOPLE = {
+  owner: {
+    field: 'owners',
+    title: 'Added Owners',
+    added: 'an Added Owner',
+    removed: 'an Added Owner',
+    already: 'an added owner',
+    empty: 'No added owners.',
+  },
+  junior: {
+    field: 'juniors',
+    title: 'Junior Admins',
+    added: 'a Junior Admin (view-only)',
+    removed: 'a Junior Admin',
+    already: 'a junior admin',
+    empty: 'No junior admins.',
+  },
+};
+
+async function addPerson(client, kind, userId) {
+  const person = PEOPLE[kind];
+  const id = cleanId(userId);
+  if (!id) return fail('Provide a valid user ID or mention.');
+  if (id === superOwnerId()) return fail('That user is the Super Owner and already has full access.');
+
+  const global = getGlobal();
+  if (global[person.field].includes(id)) return fail(`That user is already ${person.already}.`);
+
+  const user = await fetchUser(client, id);
+  if (!user) return fail('Could not find a Discord user with that ID.');
+
+  // A user has exactly one tier: promoting an owner drops the junior entry.
+  const otherField = person.field === 'owners' ? 'juniors' : 'owners';
+  global[otherField] = global[otherField].filter((entry) => entry !== id);
+  global[person.field].push(id);
+  await save();
+  return ok(`<@${id}> (\`${user.username}\`) is now ${person.added}.`, { userId: id });
+}
+
+async function removePerson(kind, userId) {
+  const person = PEOPLE[kind];
+  const id = cleanId(userId);
+  if (!id) return fail('Provide a valid user ID or mention.');
+
+  const global = getGlobal();
+  if (!global[person.field].includes(id)) return fail(`That user is not ${person.already}.`);
+
+  global[person.field] = global[person.field].filter((entry) => entry !== id);
+  await save();
+  return ok(`<@${id}> is no longer ${person.removed}.`, { userId: id });
+}
+
+async function listPeople(client, kind) {
+  const person = PEOPLE[kind];
+  const ids = getGlobal()[person.field];
+  const people = await Promise.all(ids.map(async (id) => {
     const user = await fetchUser(client, id);
     return { id, username: user?.username ?? 'unknown user' };
   }));
-}
-
-async function addOwner(client, userId) {
-  const id = cleanId(userId);
-  if (!id) return fail('Provide a valid user ID or mention.');
-
-  const superOwnerId = (process.env.SUPER_OWNER_ID || '').trim();
-  if (id === superOwnerId) return fail('That user is the Super Owner and already has full access.');
-
-  const global = getGlobal();
-  if (global.owners.includes(id)) return fail('That user is already an added owner.');
-
-  const user = await fetchUser(client, id);
-  if (!user) return fail('Could not find a Discord user with that ID.');
-
-  global.owners.push(id);
-  await save();
-  return ok(`<@${id}> (\`${user.username}\`) is now an Added Owner.`, { userId: id });
-}
-
-async function removeOwner(client, userId) {
-  const id = cleanId(userId);
-  if (!id) return fail('Provide a valid user ID or mention.');
-
-  const global = getGlobal();
-  if (!global.owners.includes(id)) return fail('That user is not an added owner.');
-
-  global.owners = global.owners.filter((entry) => entry !== id);
-  await save();
-  return ok(`<@${id}> is no longer an Added Owner.`, { userId: id });
-}
-
-async function listOwners(client) {
-  const global = getGlobal();
-  const people = await listPeople(client, global.owners);
-  return { ok: true, people, message: people.length > 0 ? 'Added Owners are listed below.' : 'No added owners.' };
-}
-
-async function addJunior(client, userId) {
-  const id = cleanId(userId);
-  if (!id) return fail('Provide a valid user ID or mention.');
-
-  const superOwnerId = (process.env.SUPER_OWNER_ID || '').trim();
-  if (id === superOwnerId) return fail('That user is the Super Owner and already has full access.');
-
-  const global = getGlobal();
-  if (global.juniors.includes(id)) return fail('That user is already a junior admin.');
-
-  const user = await fetchUser(client, id);
-  if (!user) return fail('Could not find a Discord user with that ID.');
-
-  global.juniors.push(id);
-  await save();
-  return ok(`<@${id}> (\`${user.username}\`) is now a Junior Admin (view-only).`, { userId: id });
-}
-
-async function removeJunior(client, userId) {
-  const id = cleanId(userId);
-  if (!id) return fail('Provide a valid user ID or mention.');
-
-  const global = getGlobal();
-  if (!global.juniors.includes(id)) return fail('That user is not a junior admin.');
-
-  global.juniors = global.juniors.filter((entry) => entry !== id);
-  await save();
-  return ok(`<@${id}> is no longer a Junior Admin.`, { userId: id });
-}
-
-async function listJuniors(client) {
-  const global = getGlobal();
-  const people = await listPeople(client, global.juniors);
-  return { ok: true, people, message: people.length > 0 ? 'Junior Admins are listed below.' : 'No junior admins.' };
+  return { ok: true, title: person.title, empty: person.empty, people };
 }
 
 module.exports = {
-  cleanupWhitelistRoles,
   whitelistAdd,
   whitelistRemove,
   whitelistView,
-  cleanupBanChannels,
   banChannelSet,
   banChannelRemove,
   banChannelView,
@@ -454,10 +441,7 @@ module.exports = {
   setEnabled,
   buildStatusReport,
   buildStatsReport,
-  addOwner,
-  removeOwner,
-  listOwners,
-  addJunior,
-  removeJunior,
-  listJuniors,
+  addPerson,
+  removePerson,
+  listPeople,
 };

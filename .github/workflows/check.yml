@@ -1,0 +1,40 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      # The self-check is fully offline and needs no Discord credentials.
+      - name: Offline self-check
+        run: npm run check
+
+      - name: Syntax check every JS file
+        run: |
+          set -e
+          for file in index.js scripts/check.js commands/*.js events/*.js utils/*.js; do
+            node --check "$file"
+            echo "ok $file"
+          done

@@ -23,6 +23,16 @@ const SELECT_TIMEOUT = 30_000;
 
 const reply = (message, embed) => message.reply({ embeds: [embed] }).catch(() => null);
 const replyText = (message, content) => message.reply({ content }).catch(() => null);
+const replyResult = (message, result) => reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+
+/** Show the action result, asking for a DM confirmation first when the action needs one. */
+async function removeWithConfirm(message, result, title, force) {
+  if (result.ok || !result.needsConfirm) return replyResult(message, result);
+
+  const confirmed = await confirmDM(message, { title, description: result.message });
+  if (!confirmed) return null;
+  return replyResult(message, await force());
+}
 
 function idsFrom(tokens) {
   return tokens.map((token) => cleanId(token)).filter(Boolean);
@@ -256,28 +266,16 @@ async function commandWhitelist(client, message, tokens) {
 
   if (subcommand === 'add') {
     const result = await actions.whitelistAdd(guild, ids[0]);
-    await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+    await replyResult(message, result);
     return;
   }
 
-  const result = await actions.whitelistRemove(guild, ids[0]);
-  if (result.ok) {
-    await reply(message, embeds.successEmbed(result.message));
-    return;
-  }
-  if (!result.needsConfirm) {
-    await reply(message, embeds.errorEmbed(result.message));
-    return;
-  }
-
-  const confirmed = await confirmDM(message, {
-    title: 'Remove the last whitelisted role?',
-    description: result.message,
-  });
-  if (!confirmed) return;
-
-  const forced = await actions.whitelistRemove(guild, ids[0], { force: true });
-  await reply(message, forced.ok ? embeds.successEmbed(forced.message) : embeds.errorEmbed(forced.message));
+  await removeWithConfirm(
+    message,
+    await actions.whitelistRemove(guild, ids[0]),
+    'Remove the last whitelisted role?',
+    () => actions.whitelistRemove(guild, ids[0], { force: true }),
+  );
 }
 
 async function commandBanChannel(client, message, tokens) {
@@ -310,28 +308,16 @@ async function commandBanChannel(client, message, tokens) {
 
   if (subcommand === 'set') {
     const result = await actions.banChannelSet(guild, ids[0]);
-    await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+    await replyResult(message, result);
     return;
   }
 
-  const result = await actions.banChannelRemove(guild, ids[0]);
-  if (result.ok) {
-    await reply(message, embeds.successEmbed(result.message));
-    return;
-  }
-  if (!result.needsConfirm) {
-    await reply(message, embeds.errorEmbed(result.message));
-    return;
-  }
-
-  const confirmed = await confirmDM(message, {
-    title: 'Remove the last trap channel?',
-    description: result.message,
-  });
-  if (!confirmed) return;
-
-  const forced = await actions.banChannelRemove(guild, ids[0], { force: true });
-  await reply(message, forced.ok ? embeds.successEmbed(forced.message) : embeds.errorEmbed(forced.message));
+  await removeWithConfirm(
+    message,
+    await actions.banChannelRemove(guild, ids[0]),
+    'Remove the last trap channel?',
+    () => actions.banChannelRemove(guild, ids[0], { force: true }),
+  );
 }
 
 async function commandLogChannel(client, message, tokens) {
@@ -355,7 +341,7 @@ async function commandLogChannel(client, message, tokens) {
     const guild = await resolveGuild(client, message, ids[0]);
     if (!guild) return;
     const result = await actions.logChannelRemove(guild);
-    await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+    await replyResult(message, result);
     return;
   }
 
@@ -367,7 +353,7 @@ async function commandLogChannel(client, message, tokens) {
   const guild = await resolveGuild(client, message, ids[1]);
   if (!guild) return;
   const result = await actions.logChannelSet(guild, ids[0]);
-  await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+  await replyResult(message, result);
 }
 
 async function commandEmbed(client, message, tokens) {
@@ -382,7 +368,7 @@ async function commandEmbed(client, message, tokens) {
     const guild = await resolveGuild(client, message, ids[1]);
     if (!guild) return;
     const result = await actions.embedSend(client, guild, ids[0]);
-    await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+    await replyResult(message, result);
     return;
   }
 
@@ -430,48 +416,32 @@ async function commandEmbed(client, message, tokens) {
   if (!confirmed) return;
 
   const result = await actions.embedRemove(guild);
-  await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+  await replyResult(message, result);
 }
 
 async function commandPeople(client, message, tokens, kind) {
   const subcommand = (tokens[0] || '').toLowerCase();
-  const label = kind === 'owner' ? 'owner' : 'junior';
 
   if (subcommand === 'list') {
-    const result = kind === 'owner' ? await actions.listOwners(client) : await actions.listJuniors(client);
-    const title = kind === 'owner'
-      ? `Added Owners (${result.people.length})`
-      : `Junior Admins (${result.people.length})`;
-    const description = result.people.length > 0
-      ? result.people.map((person, index) => `**${index + 1}.** <@${person.id}> (\`${person.id}\`) — ${person.username}`).join('\n')
-      : (kind === 'owner' ? 'No added owners.' : 'No junior admins.');
-    await reply(message, embeds.infoEmbed(title, description));
+    const result = await actions.listPeople(client, kind);
+    await reply(message, embeds.peopleEmbed(result));
     return;
   }
 
   if (subcommand !== 'add' && subcommand !== 'remove') {
-    await replyText(message, `Usage: \`!${label} add|remove|list <userId>\``);
+    await replyText(message, `Usage: \`!${kind} add|remove|list <userId>\``);
     return;
   }
 
   const userId = idsFrom(tokens.slice(1))[0];
   if (!userId) {
-    await replyText(message, `Usage: \`!${label} ${subcommand} <userId>\``);
+    await replyText(message, `Usage: \`!${kind} ${subcommand} <userId>\``);
     return;
   }
 
-  let result;
-  if (kind === 'owner') {
-    result = subcommand === 'add'
-      ? await actions.addOwner(client, userId)
-      : await actions.removeOwner(client, userId);
-  } else {
-    result = subcommand === 'add'
-      ? await actions.addJunior(client, userId)
-      : await actions.removeJunior(client, userId);
-  }
-
-  await reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+  await replyResult(message, subcommand === 'add'
+    ? await actions.addPerson(client, kind, userId)
+    : await actions.removePerson(kind, userId));
 }
 
 async function commandPermCheck(client, message, tokens) {

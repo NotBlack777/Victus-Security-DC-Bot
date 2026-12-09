@@ -16,7 +16,8 @@ process.on('unhandledRejection', (reason) => {
 });
 
 process.on('uncaughtException', (error) => {
-  console.error('[process] Uncaught exception:', error);
+  console.error('[process] Uncaught exception, exiting:', error);
+  process.exit(1);
 });
 
 /* -------------------------------------------------------------------------- */
@@ -25,23 +26,11 @@ process.on('uncaughtException', (error) => {
 
 const readEnv = (name) => (process.env[name] || '').trim();
 
+// The bot user ID is the application ID, so no CLIENT_ID is needed.
 const token = readEnv('DISCORD_TOKEN');
-const clientId = readEnv('CLIENT_ID');
-const superOwnerId = readEnv('SUPER_OWNER_ID');
-
-if (!token) {
-  console.error('[startup] DISCORD_TOKEN is missing. Copy .env.example to .env and fill it in.');
-  process.exit(1);
-}
-if (!clientId) {
-  console.error('[startup] CLIENT_ID is missing. Copy .env.example to .env and fill it in.');
-  process.exit(1);
-}
-if (!/^\d{17,20}$/.test(clientId)) {
-  console.warn('[startup] CLIENT_ID does not look like a Discord application ID; the logged-in bot user ID will be used for registration.');
-}
-if (!superOwnerId) {
-  console.error('[startup] SUPER_OWNER_ID is missing. Set your Discord user ID so warnings can reach you.');
+const missing = ['DISCORD_TOKEN', 'SUPER_OWNER_ID'].filter((name) => !readEnv(name));
+if (missing.length > 0) {
+  console.error(`[startup] Missing required environment variable(s): ${missing.join(', ')}. Copy .env.example to .env and fill it in.`);
   process.exit(1);
 }
 if (!readEnv('GUILD_ID')) {
