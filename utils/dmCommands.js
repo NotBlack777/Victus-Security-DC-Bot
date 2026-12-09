@@ -5,7 +5,7 @@ const { ChannelType } = require('discord.js');
 
 const actions = require('./actions');
 const presence = require('./presence');
-const embeds = require('./embeds');
+const ui = require('./ui');
 const { runPermissionCheck } = require('./permissions');
 const { collectPingData } = require('./system');
 const { CONFIG_PATH } = require('./config');
@@ -21,9 +21,9 @@ const { truncate } = require('./format');
 const CONFIRM_TIMEOUT = 30_000;
 const SELECT_TIMEOUT = 30_000;
 
-const reply = (message, embed) => message.reply({ embeds: [embed] }).catch(() => null);
-const replyText = (message, content) => message.reply({ content }).catch(() => null);
-const replyResult = (message, result) => reply(message, result.ok ? embeds.successEmbed(result.message) : embeds.errorEmbed(result.message));
+const reply = (message, panel) => message.reply(ui.message(panel)).catch(() => null);
+const replyText = (message, content) => message.reply(ui.message(ui.notePanel(content))).catch(() => null);
+const replyResult = (message, result) => reply(message, result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message));
 
 /** Show the action result, asking for a DM confirmation first when the action needs one. */
 async function removeWithConfirm(message, result, title, force) {
@@ -60,10 +60,10 @@ async function handleDirectMessage(client, message) {
   try {
     switch (command) {
       case 'help':
-        await reply(message, embeds.helpEmbed(client));
+        await reply(message, ui.helpPanel(client));
         return;
       case 'servers':
-        await reply(message, embeds.serversEmbed(client));
+        await reply(message, ui.serversPanel(client));
         return;
       case 'ping':
         await commandPing(client, message);
@@ -117,7 +117,7 @@ async function handleDirectMessage(client, message) {
         await commandResync(client, message, tokens);
         return;
       default:
-        await reply(message, embeds.errorEmbed(`Unknown command \`!${command}\`. Use \`!help\` for the command list.`, 'Unknown command'));
+        await reply(message, ui.errorPanel(`Unknown command \`!${command}\`. Use \`!help\` for the command list.`, 'Unknown command'));
     }
   } catch (err) {
     console.error(`[dm] !${command} failed: ${err?.stack ?? err}`);
@@ -149,7 +149,7 @@ async function resolveGuild(client, message, guildId) {
   const list = guilds
     .map((guild, index) => `**${index + 1}.** ${truncate(guild.name, 60)} — \`${guild.id}\``)
     .join('\n');
-  await reply(message, embeds.infoEmbed('Which server?', `${list}\n\nReply with a number (30 seconds).`));
+  await reply(message, ui.infoPanel('Which server?', `${list}\n\nReply with a number (30 seconds).`));
 
   const selection = await message.channel.awaitMessages({
     filter: (incoming) => incoming.author.id === message.author.id && /^\d{1,3}$/.test(incoming.content.trim()),
@@ -171,9 +171,11 @@ async function resolveGuild(client, message, guildId) {
 }
 
 async function confirmDM(message, { title, description }) {
-  await reply(message, embeds.confirmEmbed(
+  await reply(message, ui.confirmPanel(
     title,
     `${description}\n\nReply \`confirm\` to continue or \`cancel\` to abort (30 seconds).`,
+    null,
+    true,
   ));
 
   const answer = await message.channel.awaitMessages({
@@ -198,12 +200,12 @@ async function confirmDM(message, { title, description }) {
 /* -------------------------------------------------------------------------- */
 
 async function commandPing(client, message) {
-  const sent = await message.reply({ content: '🏓 Pinging…' }).catch(() => null);
+  const sent = await message.reply(ui.message(ui.notePanel('🏓 Pinging…'))).catch(() => null);
   const apiLatency = sent ? sent.createdTimestamp - message.createdTimestamp : null;
   const data = await collectPingData(client, { apiLatency });
 
-  if (sent) await sent.edit({ content: null, embeds: [embeds.pingEmbed(data)] }).catch(() => null);
-  else await reply(message, embeds.pingEmbed(data));
+  if (sent) await sent.edit(ui.message(ui.pingPanel(data))).catch(() => null);
+  else await reply(message, ui.pingPanel(data));
 }
 
 async function commandToggle(client, message, tokens) {
@@ -228,14 +230,14 @@ async function commandToggle(client, message, tokens) {
     lines.push('', '⚠️ A permission report was sent to your DMs.');
   }
 
-  await reply(message, embeds.successEmbed(lines.join('\n'), result.enabled ? 'Trap ON' : 'Trap OFF'));
+  await reply(message, ui.successPanel(lines.join('\n'), result.enabled ? 'Trap ON' : 'Trap OFF'));
 }
 
 async function commandStatus(client, message, tokens) {
   const guild = await resolveGuild(client, message, idsFrom(tokens)[0]);
   if (!guild) return;
   const report = await actions.buildStatusReport(client, guild);
-  await reply(message, embeds.statusEmbed(report));
+  await reply(message, ui.statusPanel(report));
 }
 
 async function commandStats(client, message, tokens) {
@@ -248,7 +250,7 @@ async function commandStats(client, message, tokens) {
   const guild = await resolveGuild(client, message, idsFrom(tokens)[0]);
   if (!guild) return;
   const report = await actions.buildStatsReport(guild);
-  await reply(message, embeds.statsEmbed(report));
+  await reply(message, ui.statsPanel(report));
 }
 
 async function commandResetStats(client, message, tokens) {
@@ -273,7 +275,7 @@ async function commandPrefix(client, message, tokens) {
     const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
     if (!guild) return;
     const result = await actions.prefixView(guild);
-    await reply(message, embeds.infoEmbed('Command prefix', result.message));
+    await reply(message, ui.infoPanel('Command prefix', result.message));
     return;
   }
 
@@ -308,11 +310,10 @@ async function commandWhitelist(client, message, tokens) {
     const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
     if (!guild) return;
     const result = await actions.whitelistView(guild);
-    const embed = embeds.infoEmbed(`Whitelisted roles (${result.roles.length})`, result.message);
-    if (result.removed.length > 0) {
-      embed.addFields({ name: 'Cleaned up deleted roles', value: result.removed.map((id) => `\`${id}\``).join(', ') });
-    }
-    await reply(message, embed);
+    const cleaned = result.removed.length > 0
+      ? `\n\n**Cleaned up deleted roles**\n${result.removed.map((id) => `\`${id}\``).join(', ')}`
+      : '';
+    await reply(message, ui.infoPanel(`Whitelisted roles (${result.roles.length})`, result.message + cleaned));
     return;
   }
 
@@ -350,11 +351,10 @@ async function commandBanChannel(client, message, tokens) {
     const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
     if (!guild) return;
     const result = await actions.banChannelView(guild);
-    const embed = embeds.infoEmbed(`Trap channels (${result.channels.length})`, result.message);
-    if (result.removed.length > 0) {
-      embed.addFields({ name: 'Cleaned up deleted channels', value: result.removed.map((id) => `\`${id}\``).join(', ') });
-    }
-    await reply(message, embed);
+    const cleaned = result.removed.length > 0
+      ? `\n\n**Cleaned up deleted channels**\n${result.removed.map((id) => `\`${id}\``).join(', ')}`
+      : '';
+    await reply(message, ui.infoPanel(`Trap channels (${result.channels.length})`, result.message + cleaned));
     return;
   }
 
@@ -392,7 +392,7 @@ async function commandTriggerMode(client, message, tokens) {
     const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
     if (!guild) return;
     const result = await actions.triggerModeView(guild);
-    await reply(message, embeds.infoEmbed('Trigger mode', result.message));
+    await reply(message, ui.infoPanel('Trigger mode', result.message));
     return;
   }
 
@@ -421,7 +421,7 @@ async function commandLogChannel(client, message, tokens) {
     const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
     if (!guild) return;
     const result = await actions.logChannelView(guild);
-    await reply(message, embeds.infoEmbed('Log channel', result.message));
+    await reply(message, ui.infoPanel('Log channel', result.message));
     return;
   }
 
@@ -469,7 +469,7 @@ async function commandEmbed(client, message, tokens) {
     const guild = await resolveGuild(client, message, optionalGuildId(client, ids));
     if (!guild) return;
     const result = await actions.embedView(guild);
-    await reply(message, embeds.infoEmbed('Trap embed', result.message));
+    await reply(message, ui.infoPanel('Trap panel', result.message));
     return;
   }
 
@@ -494,17 +494,17 @@ async function commandEmbed(client, message, tokens) {
 
   const view = await actions.embedView(guild);
   if (!view.channelId) {
-    await reply(message, embeds.errorEmbed(view.message));
+    await reply(message, ui.errorPanel(view.message));
     return;
   }
   if (channelId && channelId !== view.channelId) {
-    await reply(message, embeds.errorEmbed(`The tracked trap embed is in <#${view.channelId}>, not <#${channelId}>. Use \`!embed view\` to inspect it.`));
+    await reply(message, ui.errorPanel(`The tracked trap panel is in <#${view.channelId}>, not <#${channelId}>. Use \`!embed view\` to inspect it.`));
     return;
   }
 
   const confirmed = await confirmDM(message, {
-    title: 'Remove the trap embed?',
-    description: `This deletes the embed in <#${view.channelId}> and stops sticky behaviour until \`!embed send\` is used again.`,
+    title: 'Remove the trap panel?',
+    description: `This deletes the panel in <#${view.channelId}> and stops sticky behaviour until \`!embed send\` is used again.`,
   });
   if (!confirmed) return;
 
@@ -517,7 +517,7 @@ async function commandPeople(client, message, tokens, kind) {
 
   if (subcommand === 'list') {
     const result = await actions.listPeople(client, kind);
-    await reply(message, embeds.peopleEmbed(result));
+    await reply(message, ui.peoplePanel(result));
     return;
   }
 
@@ -541,7 +541,7 @@ async function commandPermCheck(client, message, tokens) {
   const guild = await resolveGuild(client, message, idsFrom(tokens)[0]);
   if (!guild) return;
   const report = await runPermissionCheck(guild);
-  await reply(message, embeds.permissionEmbed(report));
+  await reply(message, ui.permissionPanel(report));
 }
 
 async function commandLeave(client, message, tokens) {
@@ -584,7 +584,7 @@ async function commandConfig(message, tokens) {
   }
 
   try {
-    await message.reply({ files: [{ attachment: CONFIG_PATH, name: 'config.json' }] });
+    await message.reply(ui.message(ui.configExportPanel(CONFIG_PATH)));
   } catch (err) {
     await replyText(message, `Could not send config.json: ${truncate(err.message, 300)}`);
   }
@@ -596,11 +596,9 @@ async function commandResync(client, message, tokens) {
 
   const result = await presence.syncApplication(client, { force: true });
   const report = await actions.buildStatusReport(client, guild);
+  const note = `Presence: ${presence.presenceBadge(result.presenceLabel)} • application description ${presence.describeSync(result.descriptionResult)}`;
 
-  await message.reply({
-    content: `Presence: ${presence.presenceBadge(result.presenceLabel)} • application description ${presence.describeSync(result.descriptionResult)}`,
-    embeds: [embeds.statusEmbed(report)],
-  }).catch(() => null);
+  await message.reply(ui.message(ui.statusPanel(report, null, note))).catch(() => null);
 }
 
 module.exports = { handleDirectMessage };

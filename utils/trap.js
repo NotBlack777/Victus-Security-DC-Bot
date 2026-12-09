@@ -1,12 +1,15 @@
 'use strict';
 
 const { getGuild, recordCatch, save } = require('./config');
-const { trapLogEmbed, removalDmEmbed } = require('./embeds');
+const ui = require('./ui');
+const { createLogger } = require('./log');
 const { SerialQueue, sleep } = require('./queue');
 const { refreshSticky } = require('./sticky');
 const { dmSuperOwner } = require('./notify');
 const { fetchTextChannel } = require('./resolve');
 const { truncate } = require('./format');
+
+const log = createLogger('trap');
 
 /**
  * Anti-spam-bot trap.
@@ -17,7 +20,7 @@ const { truncate } = require('./format');
  *   2. DM the user with recovery instructions
  *   3. ban with deleteMessageSeconds = 604800 (wipes 7 days of spam)
  *   4. immediate unban (with retries)
- *   5. counters, sticky embed counter, log entry
+ *   5. counters, sticky panel counter, log entry
  *
  * Catches are processed through a serial queue so a raid does not exhaust the
  * REST rate limits.
@@ -71,10 +74,20 @@ function queueTrapMessage(client, message) {
   if (!message.author || message.author.id === client.user?.id) return Promise.resolve(null);
 
   const config = getGuild(message.guild.id);
-  if (!config.enabled) return Promise.resolve(null);
-  if (!config.banChannels.includes(message.channelId)) return Promise.resolve(null);
-  if (!messageMatchesTrigger(config.triggerMode, message)) return Promise.resolve(null);
+  if (!config.enabled) {
+    log.debug(`Ignored ${message.id}: trap OFF in ${message.guild.id}.`);
+    return Promise.resolve(null);
+  }
+  if (!config.banChannels.includes(message.channelId)) {
+    log.debug(`Ignored ${message.id}: channel ${message.channelId} is not a ban channel in ${message.guild.id}.`);
+    return Promise.resolve(null);
+  }
+  if (!messageMatchesTrigger(config.triggerMode, message)) {
+    log.debug(`Ignored ${message.id}: does not match trigger mode ${config.triggerMode}.`);
+    return Promise.resolve(null);
+  }
 
+  log.debug(`Candidate ${message.id}: ${message.author.id} posted in #${message.channelId} (${message.guild.id}).`);
   return trapQueue.enqueue(() => runTrap(client, message)).catch((err) => {
     console.error(`[trap] Unhandled error for message ${message?.id}: ${err?.stack ?? err}`);
     return null;
@@ -122,7 +135,10 @@ async function runTrap(client, message) {
   // Whitelisted roles are the only exemption besides the bot itself.
   const roleIds = [...member.roles.cache.keys()];
   const isWhitelisted = roleIds.some((roleId) => config.whitelistRoles.includes(roleId));
-  if (isWhitelisted) return null;
+  if (isWhitelisted) {
+    log.debug(`Skipped ${author.id}: has a whitelisted role.`);
+    return null;
+  }
   if (guild.ownerId === author.id) {
     return skipCatch(client, config, guild, author, snapshot, 'The author is the server owner and can never be banned.');
   }
@@ -166,17 +182,18 @@ async function runTrap(client, message) {
 
   if (banned && !unbanned) {
     console.error(`[trap] LOUD: unban failed for ${author.id} in ${guild.id}: ${unbanError}`);
-    await dmSuperOwner(client, {
-      content: [
-        `🚨 **UNBAN FAILED** in **${guild.name}** (\`${guild.id}\`)`,
+    await dmSuperOwner(client, ui.message(ui.alertPanel(
+      `🚨 UNBAN FAILED in ${guild.name}`,
+      [
+        `Server: **${guild.name}** (\`${guild.id}\`)`,
         `User: ${author.username} (\`${author.id}\`)`,
-        `The user is currently banned. Manual unban required.`,
+        'The user is currently banned. Manual unban required.',
         `Error: ${truncate(unbanError || 'unknown error', 500)}`,
       ].join('\n'),
-    });
+    )));
   }
 
-  // 4. Counters + sticky embed counter.
+  // 4. Counters + sticky panel counter.
   if (banned) {
     recordCatch(guild.id, {
       userId: author.id,
@@ -200,13 +217,19 @@ async function runTrap(client, message) {
     dmDelivered,
   });
 
+  if (banned) {
+    log.info(`Soft-banned ${author.username} (${author.id}) in ${guild.name} (${guild.id}); dm=${dmDelivered ? 'sent' : 'failed'} unban=${unbanned ? 'ok' : 'FAILED'}.`);
+  } else {
+    log.debug(`Trap result for ${author.id}: banned=${banned} unbanned=${unbanned} dm=${dmDelivered}.`);
+  }
+
   return { userId: author.id, banned, unbanned, dmDelivered };
 }
 
 async function sendRemovalDm(author, guild) {
   const inviteUrl = (process.env.INVITE_URL || '').trim();
   try {
-    await author.send({ embeds: [removalDmEmbed(guild, inviteUrl || null)] });
+    await author.send(ui.message(ui.removalDmPanel(guild, inviteUrl || null)));
     return true;
   } catch (err) {
     // Closed DMs are expected; ignore and continue.
@@ -235,9 +258,9 @@ async function sendTrapLog(client, config, guild, data) {
   const channel = await fetchTextChannel(guild, config.logChannelId);
   if (!channel) return;
 
-  const embed = trapLogEmbed({ guild, ...data });
+  const panel = ui.trapLogPanel({ guild, ...data });
 
-  await channel.send({ embeds: [embed] }).catch((err) => {
+  await channel.send(ui.message(panel)).catch((err) => {
     console.error(`[trap] Could not write log to ${channel.id}: ${err.message}`);
   });
 }

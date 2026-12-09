@@ -3,7 +3,7 @@
 const { SlashCommandBuilder, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
 const { confirmPrompt } = require('../utils/confirm');
-const { successEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   // A separate command, not a `/stats` subcommand: Discord forces users to pick
@@ -24,6 +24,6 @@ module.exports = {
     if (!confirmed) return;
 
     const result = await actions.resetStats(client, interaction.guild);
-    await interaction.editReply({ embeds: [successEmbed(result.message)], components: [] });
+    await interaction.editReply(ui.message(ui.successPanel(result.message)));
   },
 };

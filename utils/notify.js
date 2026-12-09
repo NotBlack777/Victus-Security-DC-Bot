@@ -5,7 +5,7 @@
  * if the DM cannot be delivered the message is written to the console instead.
  *
  * @param {import('discord.js').Client} client
- * @param {{ content?: string, embeds?: import('discord.js').EmbedBuilder[] }} payload
+ * @param {object} payload A Components V2 message payload (see utils/ui.js)
  * @returns {Promise<boolean>} true when the DM was delivered
  */
 async function dmSuperOwner(client, payload) {
@@ -29,19 +29,39 @@ async function dmSuperOwner(client, payload) {
   }
 }
 
+function toJson(component) {
+  if (!component) return null;
+  return typeof component.toJSON === 'function' ? component.toJSON() : component;
+}
+
+/** Collect readable text from a Components V2 tree (text displays and button labels). */
+function componentsToText(components, out = []) {
+  for (const raw of components || []) {
+    const component = toJson(raw);
+    if (!component) continue;
+    if (typeof component.content === 'string' && component.content.length > 0) {
+      out.push(component.content);
+    } else if (typeof component.label === 'string' && component.label.length > 0) {
+      out.push(`[${component.label}]`);
+    }
+    if (Array.isArray(component.components)) componentsToText(component.components, out);
+  }
+  return out;
+}
+
 function describeToConsole(payload) {
   if (!payload) return;
   if (payload.content) console.log(`[notify] ${String(payload.content).slice(0, 2000)}`);
+  const text = componentsToText(payload.components).join('\n');
+  if (text) console.log(`[notify] ${text.slice(0, 4000)}`);
+  // Backwards compatibility: print any legacy embeds that might still be passed.
   for (const embed of payload.embeds || []) {
-    const data = typeof embed.toJSON === 'function' ? embed.toJSON() : embed;
+    const data = toJson(embed);
     if (!data) continue;
     const title = data.title ? ` | ${data.title}` : '';
     const description = data.description ? `\n${data.description}` : '';
     console.log(`[notify] Embed${title}${description}`);
-    for (const field of data.fields || []) {
-      console.log(`[notify] ${field.name}: ${field.value}`);
-    }
   }
 }
 
-module.exports = { dmSuperOwner };
+module.exports = { dmSuperOwner, componentsToText };

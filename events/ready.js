@@ -7,7 +7,7 @@ const presence = require('../utils/presence');
 const { runPermissionCheck, sendPermissionReport } = require('../utils/permissions');
 const { refreshSticky } = require('../utils/sticky');
 const { dmSuperOwner } = require('../utils/notify');
-const { startupEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   name: Events.ClientReady,
@@ -29,7 +29,7 @@ module.exports = {
     }
 
     if (Array.isArray(client.startupWarnings) && client.startupWarnings.length > 0) {
-      const delivered = await dmSuperOwner(client, { embeds: [startupEmbed(client.startupWarnings)] });
+      const delivered = await dmSuperOwner(client, ui.message(ui.startupPanel(client.startupWarnings)));
       if (!delivered) console.warn('[ready] Startup warnings could not be delivered to the Super Owner.');
     }
 

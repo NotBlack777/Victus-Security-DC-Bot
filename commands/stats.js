@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
-const { statsEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -14,6 +14,6 @@ module.exports = {
 
   async execute(interaction) {
     const report = await actions.buildStatsReport(interaction.guild);
-    await interaction.reply({ embeds: [statsEmbed(report)], flags: MessageFlags.Ephemeral });
+    await interaction.reply(ui.message(ui.statsPanel(report), { ephemeral: true }));
   },
 };

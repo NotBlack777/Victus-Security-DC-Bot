@@ -221,7 +221,7 @@ async function logChannelView(guild) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Sticky trap embed                                                           */
+/* Sticky trap panel                                                           */
 /* -------------------------------------------------------------------------- */
 
 async function embedSend(client, guild, channelId) {
@@ -233,42 +233,41 @@ async function embedSend(client, guild, channelId) {
   if (!permissions || !permissions.has([
     PermissionFlagsBits.ViewChannel,
     PermissionFlagsBits.SendMessages,
-    PermissionFlagsBits.EmbedLinks,
   ])) {
-    return fail(`I cannot send embeds in <#${channel.id}>. Check View Channel, Send Messages and Embed Links.`);
+    return fail(`I cannot send messages in <#${channel.id}>. Check View Channel and Send Messages.`);
   }
 
   try {
     const sent = await sendEmbed(client, guild, channel);
-    return ok(`Trap embed sent to <#${channel.id}> and sticky tracking is active.`, {
+    return ok(`Trap panel sent to <#${channel.id}> and sticky tracking is active.`, {
       channelId: channel.id,
       messageId: sent.id,
     });
   } catch (err) {
-    return fail(`Failed to send the trap embed: ${truncate(err.message, 300)}`);
+    return fail(`Failed to send the trap panel: ${truncate(err.message, 300)}`);
   }
 }
 
 async function embedRemove(guild) {
   const config = getGuild(guild.id);
-  if (!config.embedChannelId) return fail('No trap embed is configured.');
+  if (!config.embedChannelId) return fail('No trap panel is configured.');
 
   const channelId = config.embedChannelId;
   let deleted = false;
   try {
     deleted = await removeEmbed(guild);
   } catch (err) {
-    return fail(`Failed to remove the trap embed: ${truncate(err.message, 300)}`);
+    return fail(`Failed to remove the trap panel: ${truncate(err.message, 300)}`);
   }
   return ok(deleted
-    ? `Trap embed removed from <#${channelId}> and sticky behaviour stopped.`
-    : `Sticky tracking stopped. The embed in <#${channelId}> was already gone.`, { channelId });
+    ? `Trap panel removed from <#${channelId}> and sticky behaviour stopped.`
+    : `Sticky tracking stopped. The panel in <#${channelId}> was already gone.`, { channelId });
 }
 
 async function embedView(guild) {
   const config = getGuild(guild.id);
   if (!config.embedChannelId) {
-    return { ok: true, channelId: null, message: 'No trap embed configured. Use `/embed send`.' };
+    return { ok: true, channelId: null, message: 'No trap panel configured. Use `/embed send`.' };
   }
 
   let exists = false;
@@ -308,7 +307,7 @@ async function triggerModeSet(client, guild, rawMode) {
   touch(config);
   await save();
 
-  // Show the new rule on the sticky embed straight away (when the trap is ON).
+  // Show the new rule on the sticky panel straight away (when the trap is ON).
   await refreshSticky(client, guild);
   return ok(`The trap now triggers on ${triggerModeLabel(mode)}.`, { mode });
 }
@@ -351,7 +350,7 @@ async function setEnabled(client, guild, enabled) {
     enabled: config.enabled,
     message: config.enabled
       ? 'The trap is now ON. Messages in ban channels trigger a soft ban.'
-      : 'The trap is now OFF. Ban channels are ignored and the sticky embed is paused.',
+      : 'The trap is now OFF. Ban channels are ignored and the sticky panel is paused.',
     application,
     report,
   };
@@ -370,7 +369,7 @@ async function resetStats(client, guild) {
   touch(config);
   await save();
 
-  // Show the new total on the sticky embed straight away.
+  // Show the new total on the sticky panel straight away.
   await refreshSticky(client, guild, { force: true });
 
   return ok(

@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const { collectPingData } = require('../utils/system');
-const { pingEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -13,14 +13,11 @@ module.exports = {
   required: () => 'view',
 
   async execute(interaction, { client }) {
-    await interaction.reply({
-      content: '🏓 Pinging…',
-      flags: MessageFlags.Ephemeral,
-    });
+    await interaction.reply(ui.message(ui.notePanel('🏓 Pinging…'), { ephemeral: true }));
 
     const apiLatency = Date.now() - interaction.createdTimestamp;
     const data = await collectPingData(client, { apiLatency });
 
-    await interaction.editReply({ content: null, embeds: [pingEmbed(data)] });
+    await interaction.editReply(ui.message(ui.pingPanel(data)));
   },
 };

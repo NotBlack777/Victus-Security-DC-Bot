@@ -1,6 +1,6 @@
 'use strict';
 
-/** Truncate text safely for embed fields and log lines. */
+/** Truncate text safely for text components and log lines. */
 function truncate(value, max = 500) {
   const text = typeof value === 'string' ? value : String(value ?? '');
   if (max <= 3) return text.slice(0, Math.max(0, max));

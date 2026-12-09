@@ -9,7 +9,7 @@ module.exports = {
   async execute(client, message) {
     try {
       if (!message?.id || !message.guildId) return;
-      // Our own repost deletes the old embed on purpose; do not react to it.
+      // Our own repost deletes the old panel on purpose; do not react to it.
       if (consumeExpectedDelete(message.id)) return;
 
       const guildConfig = getConfig().guilds[message.guildId];
@@ -18,7 +18,7 @@ module.exports = {
       guildConfig.embedMessageId = null;
       await save();
 
-      // While the trap is OFF the sticky embed is not maintained.
+      // While the trap is OFF the sticky panel is not maintained.
       if (!guildConfig.enabled) return;
 
       const guild = client.guilds.cache.get(message.guildId)

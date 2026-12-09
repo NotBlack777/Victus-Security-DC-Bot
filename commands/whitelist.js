@@ -3,7 +3,7 @@
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
 const { confirmPrompt } = require('../utils/confirm');
-const { successEmbed, errorEmbed, infoEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -36,14 +36,13 @@ module.exports = {
 
     if (subcommand === 'view') {
       const result = await actions.whitelistView(guild);
-      const embed = infoEmbed(`Whitelisted roles (${result.roles.length})`, result.message);
-      if (result.removed.length > 0) {
-        embed.addFields({
-          name: 'Cleaned up deleted roles',
-          value: result.removed.map((id) => `\`${id}\``).join(', '),
-        });
-      }
-      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+      const cleaned = result.removed.length > 0
+        ? `\n\n**Cleaned up deleted roles**\n${result.removed.map((id) => `\`${id}\``).join(', ')}`
+        : '';
+      await interaction.reply(ui.message(
+        ui.infoPanel(`Whitelisted roles (${result.roles.length})`, result.message + cleaned),
+        { ephemeral: true },
+      ));
       return;
     }
 
@@ -51,19 +50,19 @@ module.exports = {
 
     if (subcommand === 'add') {
       const result = await actions.whitelistAdd(guild, role.id);
-      await interaction.reply({
-        embeds: [result.ok ? successEmbed(result.message) : errorEmbed(result.message)],
-        flags: MessageFlags.Ephemeral,
-      });
+      await interaction.reply(ui.message(
+        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        { ephemeral: true },
+      ));
       return;
     }
 
     const result = await actions.whitelistRemove(guild, role.id);
     if (result.ok || !result.needsConfirm) {
-      await interaction.reply({
-        embeds: [result.ok ? successEmbed(result.message) : errorEmbed(result.message)],
-        flags: MessageFlags.Ephemeral,
-      });
+      await interaction.reply(ui.message(
+        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        { ephemeral: true },
+      ));
       return;
     }
 
@@ -75,9 +74,8 @@ module.exports = {
     if (!confirmed) return;
 
     const forced = await actions.whitelistRemove(guild, role.id, { force: true });
-    await interaction.editReply({
-      embeds: [forced.ok ? successEmbed(forced.message) : errorEmbed(forced.message)],
-      components: [],
-    });
+    await interaction.editReply(
+      ui.message(forced.ok ? ui.successPanel(forced.message) : ui.errorPanel(forced.message)),
+    );
   },
 };

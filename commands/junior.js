@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
-const { successEmbed, errorEmbed, peopleEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -34,7 +34,7 @@ module.exports = {
 
     if (subcommand === 'list') {
       const result = await actions.listPeople(client, 'junior');
-      await interaction.reply({ embeds: [peopleEmbed(result)], flags: MessageFlags.Ephemeral });
+      await interaction.reply(ui.message(ui.peoplePanel(result), { ephemeral: true }));
       return;
     }
 
@@ -43,9 +43,9 @@ module.exports = {
       ? await actions.addPerson(client, 'junior', user.id)
       : await actions.removePerson('junior', user.id);
 
-    await interaction.reply({
-      embeds: [result.ok ? successEmbed(result.message) : errorEmbed(result.message)],
-      flags: MessageFlags.Ephemeral,
-    });
+    await interaction.reply(ui.message(
+      result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+      { ephemeral: true },
+    ));
   },
 };

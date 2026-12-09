@@ -2,7 +2,7 @@
 
 const { PermissionFlagsBits } = require('discord.js');
 const { getGuild } = require('./config');
-const { permissionEmbed } = require('./embeds');
+const ui = require('./ui');
 const { dmSuperOwner } = require('./notify');
 const { truncate } = require('./format');
 
@@ -11,14 +11,12 @@ const REQUIRED_PERMISSIONS = [
   { name: 'Manage Messages', flag: PermissionFlagsBits.ManageMessages },
   { name: 'View Channel', flag: PermissionFlagsBits.ViewChannel },
   { name: 'Send Messages', flag: PermissionFlagsBits.SendMessages },
-  { name: 'Embed Links', flag: PermissionFlagsBits.EmbedLinks },
   { name: 'Read Message History', flag: PermissionFlagsBits.ReadMessageHistory },
 ];
 
 const REQUIRED_CHANNEL_PERMISSIONS = [
   { name: 'View Channel', flag: PermissionFlagsBits.ViewChannel },
   { name: 'Send Messages', flag: PermissionFlagsBits.SendMessages },
-  { name: 'Embed Links', flag: PermissionFlagsBits.EmbedLinks },
   { name: 'Read Message History', flag: PermissionFlagsBits.ReadMessageHistory },
 ];
 
@@ -139,7 +137,7 @@ async function runPermissionCheck(guild, { deep = true } = {}) {
 async function sendPermissionReport(client, report) {
   if (!report) return false;
   if (report.ok && report.warnings.length === 0) return false;
-  return dmSuperOwner(client, { embeds: [permissionEmbed(report)] });
+  return dmSuperOwner(client, ui.message(ui.permissionPanel(report)));
 }
 
 module.exports = { runPermissionCheck, sendPermissionReport };

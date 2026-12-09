@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
-const { successEmbed, errorEmbed, infoEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -31,7 +31,7 @@ module.exports = {
 
     if (subcommand === 'view') {
       const result = await actions.prefixView(guild);
-      await interaction.reply({ embeds: [infoEmbed('Command prefix', result.message)], flags: MessageFlags.Ephemeral });
+      await interaction.reply(ui.message(ui.infoPanel('Command prefix', result.message), { ephemeral: true }));
       return;
     }
 
@@ -39,9 +39,9 @@ module.exports = {
       ? await actions.prefixSet(guild, interaction.options.getString('prefix', true))
       : await actions.prefixRemove(guild);
 
-    await interaction.reply({
-      embeds: [result.ok ? successEmbed(result.message) : errorEmbed(result.message)],
-      flags: MessageFlags.Ephemeral,
-    });
+    await interaction.reply(ui.message(
+      result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+      { ephemeral: true },
+    ));
   },
 };

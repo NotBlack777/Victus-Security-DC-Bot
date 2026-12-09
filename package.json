@@ -2,7 +2,7 @@
   "name": "victus-security-bot",
   "version": "1.0.0",
   "private": true,
-  "description": "Discord anti-spam-bot trap security bot with soft bans, sticky trap embed and tiered access control.",
+  "description": "Discord anti-spam-bot trap security bot with soft bans, a sticky Components V2 trap panel and tiered access control.",
   "main": "index.js",
   "type": "commonjs",
   "engines": {
@@ -13,7 +13,8 @@
     "check": "node scripts/check.js"
   },
   "dependencies": {
-    "discord.js": "^14.16.3",
+    "@napi-rs/canvas": "^1.2.1",
+    "discord.js": "^14.19.0",
     "dotenv": "^16.4.5"
   }
 }
