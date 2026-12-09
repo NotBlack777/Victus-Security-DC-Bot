@@ -9,10 +9,11 @@
  * per command and no duplicated logic.
  */
 
+const { MessageFlags } = require('discord.js');
 const { getGuild } = require('./config');
 const { getTier, hasTier } = require('./tiers');
 const { cleanId } = require('./resolve');
-const { errorEmbed, noPermissionEmbed } = require('./embeds');
+const ui = require('./ui');
 const { truncate } = require('./format');
 
 const SUB_COMMAND = 1;
@@ -143,7 +144,10 @@ function usageLine(prefix, name, subcommand, defs) {
 function cleanPayload(payload) {
   if (!payload || typeof payload !== 'object') return payload;
   const { flags, ephemeral, ...rest } = payload;
-  return rest;
+  if (flags === undefined) return rest;
+  // Keep the Components V2 flag; drop Ephemeral, which channel messages reject.
+  const cleaned = flags & ~MessageFlags.Ephemeral;
+  return cleaned ? { ...rest, flags: cleaned } : rest;
 }
 
 /**
@@ -232,9 +236,9 @@ async function handlePrefixMessage(client, message) {
 
   const command = client.commands?.get(name);
   if (!command || typeof command.execute !== 'function') {
-    await message.reply({
-      embeds: [errorEmbed(`Unknown command \`${prefix}${name}\`. Check the list of commands in the README, or use the slash commands.`)],
-    }).catch(() => null);
+    await message.reply(ui.message(ui.errorPanel(
+      `Unknown command \`${prefix}${name}\`. Check the list of commands in the README, or use the slash commands.`,
+    ))).catch(() => null);
     return true;
   }
 
@@ -246,22 +250,22 @@ async function handlePrefixMessage(client, message) {
     const tier = getTier(message.author.id);
     const required = typeof command.required === 'function' ? command.required(adapter) : 'owner';
     if (!hasTier(tier, required)) {
-      await adapter.reply({ embeds: [noPermissionEmbed()] });
+      await adapter.reply(ui.message(ui.noPermissionPanel()));
       return true;
     }
 
     const missing = defs.filter((def) => def.required && !options.has(def.name));
     if (missing.length > 0) {
-      await adapter.reply({
-        embeds: [errorEmbed(`Usage: \`${usageLine(prefix, meta.name, subcommand, defs)}\``)],
-      });
+      await adapter.reply(ui.message(ui.errorPanel(
+        `Usage: \`${usageLine(prefix, meta.name, subcommand, defs)}\``,
+      )));
       return true;
     }
 
     if (subcommand === null && Array.isArray(meta.options) && meta.options[0]?.type === SUB_COMMAND) {
-      await adapter.reply({
-        embeds: [errorEmbed(`Usage: \`${usageLine(prefix, meta.name, null, meta.options.map((def) => ({ name: def.name, required: true })))}\``)],
-      });
+      await adapter.reply(ui.message(ui.errorPanel(
+        `Usage: \`${usageLine(prefix, meta.name, null, meta.options.map((def) => ({ name: def.name, required: true })))}\``,
+      )));
       return true;
     }
 
@@ -269,9 +273,9 @@ async function handlePrefixMessage(client, message) {
     return true;
   } catch (err) {
     console.error(`[prefix] !${name} failed: ${err?.stack ?? err}`);
-    await message.reply({
-      embeds: [errorEmbed(`The command failed: ${truncate(err.message, 300)}`)],
-    }).catch(() => null);
+    await message.reply(ui.message(ui.errorPanel(
+      `The command failed: ${truncate(err.message, 300)}`,
+    ))).catch(() => null);
     return true;
   }
 }

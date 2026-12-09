@@ -1,13 +1,10 @@
 'use strict';
 
 const {
-  ActionRowBuilder,
-  ButtonBuilder,
-  ButtonStyle,
   ComponentType,
-  MessageFlags,
+  ButtonStyle,
 } = require('discord.js');
-const { confirmEmbed, cancelledEmbed, expiredEmbed } = require('./embeds');
+const ui = require('./ui');
 
 /**
  * Show a Confirm / Cancel button prompt that only the invoking user can use.
@@ -20,22 +17,12 @@ const { confirmEmbed, cancelledEmbed, expiredEmbed } = require('./embeds');
  * @param {{ title: string, description: string, confirmLabel?: string }} options
  */
 async function confirmPrompt(interaction, { title, description, confirmLabel = 'Confirm' }) {
-  const row = new ActionRowBuilder().addComponents(
-    new ButtonBuilder()
-      .setCustomId('confirm:yes')
-      .setLabel(confirmLabel)
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId('confirm:no')
-      .setLabel('Cancel')
-      .setStyle(ButtonStyle.Secondary),
-  );
+  const row = ui.buttonRow([
+    ui.button({ customId: 'confirm:yes', label: confirmLabel, style: ButtonStyle.Danger }),
+    ui.button({ customId: 'confirm:no', label: 'Cancel', style: ButtonStyle.Secondary }),
+  ]);
 
-  await interaction.reply({
-    embeds: [confirmEmbed(title, description, true)],
-    components: [row],
-    flags: MessageFlags.Ephemeral,
-  });
+  await interaction.reply(ui.message(ui.confirmPanel(title, description, row, true), { ephemeral: true }));
 
   const message = await interaction.fetchReply().catch(() => null);
   if (!message) return false;
@@ -49,16 +36,16 @@ async function confirmPrompt(interaction, { title, description, confirmLabel = '
     .catch(() => null);
 
   if (!component) {
-    await interaction.editReply({ embeds: [expiredEmbed()], components: [] }).catch(() => {});
+    await interaction.editReply(ui.message(ui.expiredPanel())).catch(() => {});
     return false;
   }
 
   if (component.customId === 'confirm:no') {
-    await component.update({ embeds: [cancelledEmbed()], components: [] }).catch(() => {});
+    await component.update(ui.message(ui.cancelledPanel())).catch(() => {});
     return false;
   }
 
-  await component.update({ embeds: [confirmEmbed('Confirmed', 'Applying the change…', true)], components: [] }).catch(() => {});
+  await component.update(ui.message(ui.confirmPanel('Confirmed', 'Applying the change…', null, true))).catch(() => {});
   return true;
 }
 

@@ -2,14 +2,14 @@
 
 Anti-spam-bot trap for Discord. Compromised accounts are drawn to channels that real members never post in — this bot uses those channels as traps. Anyone who posts in a **ban channel** without a **whitelisted role** is soft banned: the message and their last 7 days of spam are deleted, they are banned, and they are immediately unbanned.
 
-Built with Node.js and discord.js v14. No database, no build step — JSON file persistence, ready for FeatherPanel.
+Built with Node.js and discord.js v14. Every message is written with Discord **Components V2** (containers, sections, text displays, separators, galleries and file components) and its header art is rendered on the fly with `@napi-rs/canvas`. No database, no build step — JSON file persistence, ready for FeatherPanel.
 
 ---
 
 ## What it does
 
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
-- **Sticky warning embed** — a dark, distinct warning embed sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), it re-posts itself when deleted, and it shows a live "Caught" counter.
+- **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), it re-posts itself when deleted, and it shows a live "Caught" counter.
 - **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
@@ -27,6 +27,7 @@ Built with Node.js and discord.js v14. No database, no build step — JSON file 
 - A Discord application with a bot user
 - **Message Content Intent** enabled (required for `!` DM commands and trap message content logs)
 - **Server Members Intent** enabled (required for member fetching, hierarchy checks and role whitelists)
+- `@napi-rs/canvas` is installed with the other dependencies for the rendered banners. If it cannot load on a host, the panels fall back to text-only Components V2 with no errors.
 
 ---
 
@@ -124,7 +125,7 @@ On first start `config.json` is created with the trap **OFF**.
 
 1. `/whitelist add role:@YourStaffRole` — members with this role are never caught.
 2. `/banchannel set channel:#trap-channel` — the honeypot channel(s).
-3. `/embed send channel:#trap-channel` — posts the sticky warning embed.
+3. `/embed send channel:#trap-channel` — posts the sticky warning panel.
 4. `/logchannel set channel:#security-logs` — where catches are logged (recommended).
 5. `/toggle on` — arm the trap. Check `/status` and `/stats`.
 
@@ -147,7 +148,7 @@ Every command checks the tier before doing anything.
 
 ## Slash commands
 
-All replies are ephemeral except the public trap embed. Destructive actions require Confirm/Cancel buttons that only the invoking user can press and expire after 30 seconds.
+All replies are ephemeral except the public trap panel. Destructive actions require Confirm/Cancel buttons that only the invoking user can press and expire after 30 seconds.
 
 | Command | Description |
 | ------- | ----------- |
@@ -207,7 +208,7 @@ By default every message in a ban channel triggers a soft ban. Use `/triggermode
 | `media` | Messages with an image attachment or an image preview |
 | `links_media` | Messages with a link or an image |
 
-Messages that do not match the mode are ignored: nothing is deleted and the author is not removed. Whitelisted roles, the server owner and role hierarchy checks still apply after the mode check. The sticky embed shows the active rule.
+Messages that do not match the mode are ignored: nothing is deleted and the author is not removed. Whitelisted roles, the server owner and role hierarchy checks still apply after the mode check. The sticky panel shows the active rule.
 
 ---
 
@@ -257,7 +258,7 @@ Confirmation prompts in DMs follow the same rules as the buttons: reply `confirm
 3. **DM first** — explains the trap, warns the account may be compromised, and tells them to change the password, enable 2FA, remove suspicious apps/authorizations, and rejoin (with `INVITE_URL` if set). Closed DMs are ignored.
 4. **Ban** with `deleteMessageSeconds = 604800`, wiping 7 days of spam across every channel.
 5. **Immediate unban** (the soft ban), retried up to 3 times with delays. If it still fails the error is logged loudly and the Super Owner is DM'd.
-6. Counters increment, the recent list updates (last 50), the sticky embed counter is edited, and the log entry is sent.
+6. Counters increment, the recent list updates (last 50), the sticky panel counter is edited, and the log entry is sent.
 7. Every catch goes through a serial queue with delays so raids stay under rate limits.
 
 Log entries contain: user mention and ID, account creation date/age, join date, truncated message content, attachments/links, channel, time, and result (banned, DM sent/failed, unban success/fail).
@@ -266,7 +267,7 @@ Log entries contain: user mention and ID, account creation date/age, join date, 
 
 ## Permissions and hierarchy
 
-The bot is intended to run with **Administrator** (`permissions=8`). The permission check treats Ban Members, Manage Messages, View Channel, Send Messages, Embed Links and Read Message History as satisfied when Administrator is present.
+The bot is intended to run with **Administrator** (`permissions=8`). The permission check treats Ban Members, Manage Messages, View Channel, Send Messages and Read Message History as satisfied when Administrator is present.
 
 Administrator does **not** override role hierarchy. The bot's highest role must be above the roles of members it needs to ban; members at or above the bot are reported as skipped. The check runs:
 
@@ -364,7 +365,9 @@ utils/
   config.js              atomic JSON persistence, validation, backup, counters
   dmCommands.js          Super Owner DM command handler
   prefixCommands.js      text prefix commands (runs the same command modules)
-  embeds.js              all embed builders (trap, status, ping, stats, logs, help)
+  ui.js                  all Components V2 layouts (trap, status, ping, stats, logs, help)
+  theme.js               Victus palette and status accents
+  banner.js              canvas-rendered banners and status badges
   permissions.js         permission + role hierarchy checks, owner DM reports
   presence.js            presence and application description sync
   sticky.js              sticky trap embed maintenance

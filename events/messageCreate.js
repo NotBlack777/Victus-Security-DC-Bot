@@ -31,7 +31,7 @@ module.exports = {
       const handled = await handlePrefixMessage(client, message);
       if (handled) return;
 
-      // Keep the sticky embed below the newest message.
+      // Keep the sticky panel below the newest message.
       scheduleSticky(client, message.guild, message.channelId);
     } catch (err) {
       console.error(`[messageCreate] ${err?.stack ?? err}`);

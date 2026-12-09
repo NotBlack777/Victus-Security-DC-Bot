@@ -2,7 +2,7 @@
 
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
-const { successEmbed, errorEmbed, infoEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -33,14 +33,14 @@ module.exports = {
 
     if (subcommand === 'view') {
       const result = await actions.triggerModeView(interaction.guild);
-      await interaction.reply({ embeds: [infoEmbed('Trigger mode', result.message)], flags: MessageFlags.Ephemeral });
+      await interaction.reply(ui.message(ui.infoPanel('Trigger mode', result.message), { ephemeral: true }));
       return;
     }
 
     const result = await actions.triggerModeSet(client, interaction.guild, interaction.options.getString('mode', true));
-    await interaction.reply({
-      embeds: [result.ok ? successEmbed(result.message) : errorEmbed(result.message)],
-      flags: MessageFlags.Ephemeral,
-    });
+    await interaction.reply(ui.message(
+      result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+      { ephemeral: true },
+    ));
   },
 };

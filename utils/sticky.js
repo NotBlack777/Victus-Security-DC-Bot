@@ -1,16 +1,16 @@
 'use strict';
 
 const { getGuild, save, touch } = require('./config');
-const { trapEmbed } = require('./embeds');
+const ui = require('./ui');
 const { fetchTextChannel } = require('./resolve');
 const { SerialQueue } = require('./queue');
 
 /**
- * Sticky trap embed: keeps the warning embed at the bottom of the configured
+ * Sticky trap panel: keeps the warning panel at the bottom of the configured
  * channel, re-posts it when deleted, and edits the live "Caught" counter.
- * Every new message in the channel removes the old embed and posts a fresh one
+ * Every new message in the channel removes the old panel and posts a fresh one
  * straight away (no timer and no delay). All operations go through a serial
- * queue so concurrent work never posts duplicate embeds.
+ * queue so concurrent work never posts duplicate panels.
  */
 
 const stickyQueue = new SerialQueue({ delayMs: 0, name: 'sticky' });
@@ -80,13 +80,20 @@ async function runRefresh(client, guild, { force = false, moveToBottom = false }
   if (!message) return postEmbed(client, guild, channel, config);
 
   if (!moveToBottom) {
-    await message.edit({ embeds: [trapEmbed(client, config.stats.totalCaught, config.triggerMode)] }).catch((err) => {
-      console.warn(`[sticky] Could not edit embed in ${guild.id}: ${err.message}`);
-    });
-    return message;
+    try {
+      await message.edit(ui.message(ui.trapPanel(client, config.stats.totalCaught, config.triggerMode)));
+      return message;
+    } catch (err) {
+      // The tracked message may predate Components V2 or be otherwise uneditable.
+      // Drop it and post a fresh panel instead of leaving a stale warning.
+      console.warn(`[sticky] Could not edit panel in ${guild.id}: ${err.message}; re-posting.`);
+      rememberExpectedDelete(message.id);
+      await message.delete().catch(() => {});
+      return postEmbed(client, guild, channel, config);
+    }
   }
 
-  // A new message arrived: remove the old embed and post a fresh one at the bottom.
+  // A new message arrived: remove the old panel and post a fresh one at the bottom.
   rememberExpectedDelete(message.id);
   await message.delete().catch(() => {});
   return postEmbed(client, guild, channel, config);
@@ -94,20 +101,20 @@ async function runRefresh(client, guild, { force = false, moveToBottom = false }
 
 async function postEmbed(client, guild, channel, config) {
   try {
-    const sent = await channel.send({ embeds: [trapEmbed(client, config.stats.totalCaught, config.triggerMode)] });
+    const sent = await channel.send(ui.message(ui.trapPanel(client, config.stats.totalCaught, config.triggerMode)));
     config.embedChannelId = channel.id;
     config.embedMessageId = sent.id;
     touch(config);
     await save();
     return sent;
   } catch (err) {
-    console.error(`[sticky] Could not post embed in guild ${guild.id}: ${err.message}`);
+    console.error(`[sticky] Could not post panel in guild ${guild.id}: ${err.message}`);
     return null;
   }
 }
 
 /**
- * Post a fresh embed in the given channel (used by /embed send), replacing any
+ * Post a fresh panel in the given channel (used by /embed send), replacing any
  * previously tracked message.
  */
 async function sendEmbed(client, guild, channel) {
@@ -122,7 +129,7 @@ async function sendEmbed(client, guild, channel) {
     config.embedMessageId = null;
   }
 
-  const sent = await channel.send({ embeds: [trapEmbed(client, config.stats.totalCaught, config.triggerMode)] });
+  const sent = await channel.send(ui.message(ui.trapPanel(client, config.stats.totalCaught, config.triggerMode)));
   config.embedChannelId = channel.id;
   config.embedMessageId = sent.id;
   touch(config);
@@ -131,7 +138,7 @@ async function sendEmbed(client, guild, channel) {
 }
 
 /**
- * Remove the tracked embed and stop sticky behaviour.
+ * Remove the tracked panel and stop sticky behaviour.
  */
 async function removeEmbed(guild) {
   const config = getGuild(guild.id);

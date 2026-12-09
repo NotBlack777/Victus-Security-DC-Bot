@@ -25,7 +25,7 @@ async function check(name, fn) {
 }
 
 const config = require('../utils/config');
-const embeds = require('../utils/embeds');
+const ui = require('../utils/ui');
 const presenceUtil = require('../utils/presence');
 const actions = require('../utils/actions');
 const { SerialQueue } = require('../utils/queue');
@@ -38,6 +38,54 @@ const { ChannelType } = require('discord.js');
 
 const CONFIG_FILES = [config.CONFIG_PATH, config.BACKUP_PATH];
 
+/** Flatten the readable text from a Components V2 panel for assertions. */
+function textOf(panel) {
+  const out = [];
+  const walk = (components) => {
+    for (const raw of components || []) {
+      const component = typeof raw?.toJSON === 'function' ? raw.toJSON() : raw;
+      if (typeof component?.content === 'string') out.push(component.content);
+      if (typeof component?.label === 'string') out.push(component.label);
+      if (Array.isArray(component?.components)) walk(component.components);
+    }
+  };
+  walk(panel.components);
+  return out.join('\n');
+}
+
+function containerOf(panel) {
+  const first = panel.components[0];
+  return typeof first.toJSON === 'function' ? first.toJSON() : first;
+}
+
+function isPng(buffer) {
+  return Boolean(buffer) && buffer.length > 8
+    && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+}
+
+// The self-check needs a clean config to exercise defaults and corruption
+// handling. Snapshot any real config first and restore it afterwards so running
+// `npm run check` never destroys a live configuration.
+let PRESERVED = [];
+
+function snapshotConfigFiles() {
+  PRESERVED = CONFIG_FILES.map((file) => ({
+    file,
+    data: fs.existsSync(file) ? fs.readFileSync(file) : null,
+  }));
+}
+
+function restoreConfigFiles() {
+  for (const { file, data } of PRESERVED) {
+    try {
+      if (data !== null) fs.writeFileSync(file, data);
+      else if (fs.existsSync(file)) fs.unlinkSync(file);
+    } catch (err) {
+      console.error(`Could not restore ${file}: ${err.message}`);
+    }
+  }
+}
+
 function removeConfigFiles() {
   for (const file of CONFIG_FILES) {
     if (fs.existsSync(file)) fs.unlinkSync(file);
@@ -45,6 +93,7 @@ function removeConfigFiles() {
 }
 
 async function main() {
+  snapshotConfigFiles();
   removeConfigFiles();
 
   const fakeClient = {
@@ -339,8 +388,9 @@ async function main() {
     const report = await actions.buildStatsReport(guild);
     assert.strictEqual(report.total, 2);
     assert.strictEqual(report.recent.length, 2);
-    const embed = embeds.statsEmbed(report).toJSON();
-    assert.ok(embed.title.includes('Trap statistics'));
+    const panel = ui.statsPanel(report);
+    assert.strictEqual(containerOf(panel).type, 17, 'stats panel must be a Components V2 container');
+    assert.ok(textOf(panel).includes('Trap statistics'));
   });
 
   await check('trap soft bans, DMs, unbans and logs', async () => {
@@ -733,16 +783,19 @@ async function main() {
     assert.strictEqual(presenceUtil.globalLabel(), anyEnabled ? 'ON' : 'OFF');
   });
 
-  await check('trap embed shows the live counter and warning title', () => {
-    const embed = embeds.trapEmbed(fakeClient, 7).toJSON();
-    assert.ok(embed.title.includes('DO NOT SEND MESSAGES IN THIS CHANNEL'));
-    assert.strictEqual(embed.fields[0].name, '🪤 Caught');
-    assert.ok(embed.fields[0].value.includes('7'));
-    assert.strictEqual(embed.footer.text, 'SecurityBot • Security Trap');
+  await check('trap panel shows the live counter and warning title', () => {
+    const panel = ui.trapPanel(fakeClient, 7);
+    assert.strictEqual(containerOf(panel).type, 17, 'trap panel must be a Components V2 container');
+    const text = textOf(panel);
+    assert.ok(text.includes('DO NOT SEND MESSAGES IN THIS CHANNEL'));
+    assert.ok(text.includes('🪤 Caught'));
+    assert.ok(text.includes('7'));
+    assert.ok(text.includes('SecurityBot • Security Trap'));
+    assert.ok(panel.files.some((file) => file.name.startsWith('victus-banner-')), 'trap panel should attach a banner');
   });
 
-  await check('status, ping, help, permission and log embeds render', () => {
-    const status = embeds.statusEmbed({
+  await check('status, ping, help, permission and log panels render', () => {
+    const status = ui.statusPanel({
       guildName: 'Test Guild',
       enabled: true,
       expectedPresence: 'ON',
@@ -759,12 +812,13 @@ async function main() {
       embedChannelId: channelId,
       embedMessageId: '444444444444444444',
       triggerMode: 'links',
-    }).toJSON();
-    const modeField = status.fields.find((field) => field.name === 'Trigger mode');
-    assert.ok(modeField && modeField.value.includes('links'));
-    assert.ok(status.title.includes('Status'));
+    });
+    const statusText = textOf(status);
+    assert.ok(statusText.includes('Trigger mode'));
+    assert.ok(statusText.includes('links'));
+    assert.ok(statusText.includes('Status'));
 
-    const ping = embeds.pingEmbed({
+    assert.ok(textOf(ui.pingPanel({
       apiLatency: 12,
       wsLatency: 30,
       rss: 100000000,
@@ -778,12 +832,11 @@ async function main() {
       guildCount: 1,
       platform: 'linux/x64',
       shardCount: 1,
-    }).toJSON();
-    assert.ok(ping.title.includes('Ping'));
+    })).includes('Ping'));
 
-    assert.ok(embeds.helpEmbed(fakeClient).toJSON().title.includes('Super Owner'));
-    assert.ok(embeds.serversEmbed(fakeClient).toJSON().title.includes('Servers'));
-    assert.ok(embeds.permissionEmbed({
+    assert.ok(textOf(ui.helpPanel(fakeClient)).includes('Super Owner'));
+    assert.ok(textOf(ui.serversPanel(fakeClient)).includes('Servers'));
+    assert.ok(textOf(ui.permissionPanel({
       guildId: guild.id,
       guildName: 'Test Guild',
       ok: true,
@@ -791,8 +844,8 @@ async function main() {
       botTopRole: 'Bot',
       issues: [],
       warnings: [],
-    }).toJSON().title.includes('Permission check'));
-    assert.ok(embeds.trapLogEmbed({
+    })).includes('Permission check'));
+    assert.ok(textOf(ui.trapLogPanel({
       guild: { name: 'Test Guild' },
       author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
       member: { joinedTimestamp: Date.now() },
@@ -802,7 +855,28 @@ async function main() {
       unbanned: true,
       unbanError: null,
       dmDelivered: false,
-    }).toJSON().title.includes('Security trap'));
+    })).includes('Security trap'));
+  });
+
+  await check('every message payload carries the Components V2 flag and no embeds', () => {
+    const payload = ui.message(ui.successPanel('ok'), { ephemeral: true });
+    assert.ok((payload.flags & 32768) === 32768, 'IsComponentsV2 flag missing');
+    assert.ok(Array.isArray(payload.components) && payload.components.length > 0);
+    assert.ok(!('embeds' in payload), 'message payloads must not use embeds');
+    const plain = ui.message(ui.notePanel('plain text'));
+    assert.ok((plain.flags & 32768) === 32768);
+  });
+
+  await check('canvas banners and badges render as PNG', () => {
+    const { renderBanner, renderBadge } = require('../utils/banner');
+    const banner = renderBanner('brand');
+    const badge = renderBadge('success');
+    // Canvas is optional: when it loads the output must be a real PNG.
+    if (banner) {
+      assert.ok(isPng(banner.buffer), 'banner is not a PNG');
+      assert.ok(banner.name === 'victus-banner-brand.png');
+    }
+    if (badge) assert.ok(isPng(badge.buffer), 'badge is not a PNG');
   });
 
   await check('serial queue preserves order and spacing', async () => {
@@ -834,10 +908,10 @@ async function main() {
   });
 
   /* ---------------------------------------------------------------- */
-  /* Cleanup                                                           */
+  /* Cleanup: put any real config back                                 */
   /* ---------------------------------------------------------------- */
 
-  removeConfigFiles();
+  restoreConfigFiles();
 
   if (failures > 0) {
     console.error(`\n${failures} check(s) failed.`);
@@ -848,5 +922,6 @@ async function main() {
 
 main().catch((err) => {
   console.error(err);
+  restoreConfigFiles();
   process.exit(1);
 });

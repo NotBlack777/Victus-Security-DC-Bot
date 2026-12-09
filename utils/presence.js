@@ -173,6 +173,7 @@ module.exports = {
   presenceBadge,
   describeSync,
   desiredDescription,
+  applyPresence,
   readPresence,
   fetchApplication,
   hydrateDescription,

@@ -3,7 +3,7 @@
 const { SlashCommandBuilder, MessageFlags, InteractionContextType } = require('discord.js');
 const actions = require('../utils/actions');
 const { presenceBadge, describeSync } = require('../utils/presence');
-const { successEmbed } = require('../utils/embeds');
+const ui = require('../utils/ui');
 
 module.exports = {
   data: new SlashCommandBuilder()
@@ -37,8 +37,8 @@ module.exports = {
       lines.push('', '⚠️ A permission report was sent to the Super Owner.');
     }
 
-    await interaction.editReply({
-      embeds: [successEmbed(lines.join('\n'), result.enabled ? 'Trap ON' : 'Trap OFF')],
-    });
+    await interaction.editReply(
+      ui.message(ui.successPanel(lines.join('\n'), result.enabled ? 'Trap ON' : 'Trap OFF')),
+    );
   },
 };
