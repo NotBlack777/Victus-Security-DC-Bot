@@ -1080,6 +1080,57 @@ async function main() {
     assert.strictEqual(sent.length, before, 'unknown DM authors must be ignored');
   });
 
+  await check('!preview sends every canvas art panel to an Added Owner', async () => {
+    const ownerId = '333333333333333333';
+    const added = await actions.addPerson(fakeClient, 'owner', ownerId);
+    assert.strictEqual(added.ok, true, 'could not add a test owner');
+
+    try {
+      const panels = ui.artPreviewPanels();
+      const expected = 1 + ui.BANNER_VARIANTS.length + ui.BADGE_VARIANTS.length;
+      assert.strictEqual(panels.length, expected, 'one panel per variant plus the overview');
+      for (const panel of panels) assertV2(ui.message(panel), 'preview panel');
+
+      // Every variant gets its own panel, so no art can be missing.
+      const titles = panels.map((panel) => textOf(panel));
+      for (const variant of ui.BANNER_VARIANTS) {
+        assert.ok(titles.some((entry) => entry.includes(`Banner: ${variant}`)), `no panel for the ${variant} banner`);
+      }
+      for (const variant of ui.BADGE_VARIANTS) {
+        assert.ok(titles.some((entry) => entry.includes(`Badge: ${variant}`)), `no panel for the ${variant} badge`);
+      }
+
+      const bannerPanel = ui.previewPanel({ kind: 'banner', variant: 'trap' });
+      const badgePanel = ui.previewPanel({ kind: 'badge', variant: 'info' });
+      assert.ok(bannerPanel.files.length > 0, 'a banner preview must attach an image');
+      assert.ok(badgePanel.files.length > 0, 'a badge preview must attach an image');
+
+      const sent = [];
+      const channel = { type: ChannelType.DM };
+      const dm = {
+        author: { id: ownerId, bot: false },
+        channel,
+        content: '!preview',
+        reply: async (payload) => {
+          sent.push(payload);
+          return { id: String(sent.length) };
+        },
+      };
+
+      assert.strictEqual(getTier(ownerId), 'owner', 'the test user must be an Added Owner');
+      await handleDirectMessage(fakeClient, dm);
+      assert.strictEqual(sent.length, expected, 'every preview panel must be sent');
+      for (const payload of sent) assertV2(payload, '!preview');
+
+      // A stranger still cannot see the art.
+      const strangerBefore = sent.length;
+      await handleDirectMessage(fakeClient, { ...dm, author: { id: '123456789012345678', bot: false } });
+      assert.strictEqual(sent.length, strangerBefore, 'a member without a tier must be ignored');
+    } finally {
+      await actions.removePerson('owner', ownerId);
+    }
+  });
+
   await check('interaction event routes commands, permissions and the resync button', async () => {
     const allowed = makeInteraction({ commandName: 'status' });
     await interactionEvent.execute(fakeClient, allowed.interaction);
@@ -1420,6 +1471,7 @@ async function main() {
       }),
       peoplePanel: () => ui.peoplePanel({ title: 'Owners', people: [], empty: 'None.' }),
       configExportPanel: () => ui.configExportPanel(path.join(ROOT, 'package.json')),
+      previewPanel: () => ui.previewPanel({ kind: 'badge', variant: 'neutral' }),
       resultPanel: () => ui.resultPanel({ ok: true, message: 'Done.' }),
     };
 
