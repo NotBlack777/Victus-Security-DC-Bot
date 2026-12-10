@@ -38,9 +38,6 @@ module.exports = {
     }
 
     const result = await actions.triggerModeSet(client, interaction.guild, interaction.options.getString('mode', true));
-    await interaction.reply(ui.message(
-      result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
-      { ephemeral: true },
-    ));
+    await interaction.reply(ui.message(ui.resultPanel(result), { ephemeral: true }));
   },
 };

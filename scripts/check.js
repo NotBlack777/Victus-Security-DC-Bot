@@ -63,6 +63,17 @@ function isPng(buffer) {
     && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
 }
 
+/** Assert that one message payload is a valid Components V2 payload. */
+function assertV2(payload, label) {
+  const problems = ui.validatePayload(payload);
+  assert.deepStrictEqual(
+    problems,
+    [],
+    `${label} is not a valid Components V2 payload: ${problems.join('; ')}`,
+  );
+  assert.ok((payload.flags & 32768) === 32768, `${label} is missing the Components V2 flag`);
+}
+
 // The self-check needs a clean config to exercise defaults and corruption
 // handling. Snapshot any real config first and restore it afterwards so running
 // `npm run check` never destroys a live configuration.
@@ -315,6 +326,7 @@ async function main() {
     const { interaction, sent } = makeInteraction({ commandName: name, ...config });
     await command.execute(interaction, { client: fakeClient, tier: 'super' });
     assert.ok(sent.length > 0, `/${name} returned no reply`);
+    for (const payload of sent) assertV2(payload, `/${name}`);
     return sent;
   }
 
@@ -893,6 +905,7 @@ async function main() {
       const before = sent.length;
       await handleDirectMessage(fakeClient, dm(content));
       assert.ok(sent.length > before, `${content} returned no reply`);
+      for (const payload of sent.slice(before)) assertV2(payload, content);
     }
 
     const before = sent.length;
@@ -904,6 +917,7 @@ async function main() {
     const allowed = makeInteraction({ commandName: 'status' });
     await interactionEvent.execute(fakeClient, allowed.interaction);
     assert.ok(allowed.sent.length > 0, '/status through the event did not reply');
+    for (const payload of allowed.sent) assertV2(payload, '/status');
 
     const stranger = makeInteraction({
       commandName: 'status',
@@ -911,10 +925,12 @@ async function main() {
     });
     await interactionEvent.execute(fakeClient, stranger.interaction);
     assert.ok(stranger.sent.length > 0, 'a member without a tier must get a reply');
+    for (const payload of stranger.sent) assertV2(payload, 'no-permission reply');
 
     const unknown = makeInteraction({ commandName: 'does-not-exist' });
     await interactionEvent.execute(fakeClient, unknown.interaction);
     assert.ok(unknown.sent.length > 0, 'an unknown command must get a reply');
+    for (const payload of unknown.sent) assertV2(payload, 'unknown-command reply');
 
     const button = makeInteraction();
     button.interaction.isChatInputCommand = () => false;
@@ -922,6 +938,7 @@ async function main() {
     button.interaction.customId = `status:resync:${guild.id}`;
     await interactionEvent.execute(fakeClient, button.interaction);
     assert.ok(button.sent.length > 0, 'the resync button did not reply');
+    for (const payload of button.sent) assertV2(payload, 'resync reply');
   });
 
   /* ---------------------------------------------------------------- */
@@ -1019,6 +1036,128 @@ async function main() {
       unbanError: null,
       dmDelivered: false,
     })).includes('Security trap'));
+  });
+
+  await check('every panel renders as one valid Components V2 payload', () => {
+    const row = ui.buttonRow([
+      ui.button({ customId: 'check:yes', label: 'Yes' }),
+      ui.button({ customId: 'check:no', label: 'No' }),
+    ]);
+    const permissionReport = {
+      guildId: guild.id,
+      guildName: 'Test Guild',
+      ok: false,
+      admin: false,
+      botTopRole: 'Bot',
+      deep: true,
+      issues: ['Missing Ban Members.'],
+      warnings: ['Role hierarchy warning.'],
+    };
+    const statusReport = {
+      guildName: 'Test Guild',
+      enabled: true,
+      expectedPresence: 'ON',
+      actualPresence: 'ON',
+      presenceIcon: '🟢',
+      presenceMatches: true,
+      description: '🟢 Status: ON',
+      desiredDescription: '🟢 Status: ON',
+      descriptionMatches: true,
+      uptimeMs: 1000,
+      banChannelCount: 1,
+      whitelistCount: 1,
+      logChannelId: channelId,
+      embedChannelId: channelId,
+      embedMessageId: '444444444444444444',
+      triggerMode: 'all',
+    };
+    const setupReport = {
+      guildName: 'Test Guild',
+      steps: [
+        { label: 'Trap channel', state: 'ok', detail: `Set <#${channelId}>.` },
+        { label: 'Staff role', state: 'skip', detail: 'No role given.' },
+        { label: 'Arm the trap', state: 'fail', detail: 'The earlier step failed.' },
+      ],
+      report: statusReport,
+      permission: permissionReport,
+    };
+    const logEntry = {
+      guild: { name: 'Test Guild' },
+      author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
+      member: { joinedTimestamp: Date.now() },
+      snapshot: { messageId: '2', content: 'spam', attachments: [], channelId },
+      banned: true,
+      unbanned: true,
+      dmDelivered: false,
+    };
+
+    const panels = [
+      ['success panel', ui.successPanel('Done.')],
+      ['error panel', ui.errorPanel('Failed.')],
+      ['warning panel', ui.warningPanel('Careful.')],
+      ['info panel', ui.infoPanel('Info', 'Details.', [{ label: 'One', value: 'Two' }])],
+      ['note panel', ui.notePanel('Note.')],
+      ['note panel danger', ui.notePanel('Danger note.', 'danger')],
+      ['confirm panel', ui.confirmPanel('Confirm?', 'Choose.', row, true)],
+      ['confirm panel without row', ui.confirmPanel('Confirm?', 'Choose.', null, false)],
+      ['cancelled panel', ui.cancelledPanel()],
+      ['expired panel', ui.expiredPanel()],
+      ['no permission panel', ui.noPermissionPanel()],
+      ['startup panel', ui.startupPanel(['First warning.', 'Second warning.'])],
+      ['trap panel', ui.trapPanel(fakeClient, 7, 'links_media')],
+      ['removal DM panel', ui.removalDmPanel({ name: 'Test Guild' }, 'https://discord.gg/test')],
+      ['alert panel', ui.alertPanel('Unban failed', 'Details.')],
+      ['permission panel', ui.permissionPanel(permissionReport)],
+      ['status panel', ui.statusPanel(statusReport)],
+      ['ping panel', ui.pingPanel({
+        apiLatency: 12, wsLatency: 30, rss: 100000000, heapUsed: 50000000, heapTotal: 80000000,
+        cpuPercent: 1.5, clientUptime: 10000, processUptime: 20000, nodeVersion: process.version,
+        djsVersion: '14.0.0', guildCount: 1, platform: 'linux/x64', shardCount: 1,
+      })],
+      ['setup panel', ui.setupPanel(setupReport)],
+      ['stats panel', ui.statsPanel({ guildName: 'Test Guild', total: 2, today: 1, week: 2, recent: [] })],
+      ['DM help panel', ui.helpPanel(fakeClient)],
+      ['help overview', ui.helpMenuPanel(fakeClient)],
+      ['help group', ui.helpMenuPanel(fakeClient, { selected: 'trap' })],
+      ['help command', ui.helpCommandPanel(fakeClient, 'setup')],
+      ['help unknown command', ui.helpCommandPanel(fakeClient, 'no-such-command')],
+      ['servers panel', ui.serversPanel(fakeClient)],
+      ['trap log panel', ui.trapLogPanel(logEntry)],
+      ['people panel', ui.peoplePanel({ title: 'Added Owners', people: [{ id: '1', username: 'owner' }], empty: 'None.' })],
+      ['people panel empty', ui.peoplePanel({ title: 'Added Owners', people: [], empty: 'None.' })],
+      ['config export panel', ui.configExportPanel(path.join(ROOT, 'package.json'))],
+      ['long note panel', ui.notePanel('x'.repeat(12000))],
+    ];
+
+    for (const [name, panel] of panels) {
+      assert.ok(textOf(panel).length > 0, `${name} has no readable text`);
+      assertV2(ui.message(panel), name);
+      assertV2(ui.message(panel, { ephemeral: true }), `${name} (ephemeral)`);
+    }
+
+    // The validator itself must reject a bad payload.
+    assert.ok(ui.validatePayload({ components: [], flags: 0 }).length > 0, 'the validator must catch a bad payload');
+    assert.ok(ui.validatePayload(ui.message(ui.errorPanel('x'), { ephemeral: true })).length === 0);
+  });
+
+  await check('no legacy embed or content UI is left in the source', () => {
+    const roots = ['commands', 'events', 'utils'];
+    const walk = (target) => {
+      const full = path.join(ROOT, target);
+      if (fs.statSync(full).isDirectory()) {
+        for (const entry of fs.readdirSync(full)) walk(path.join(target, entry));
+        return;
+      }
+      if (!full.endsWith('.js')) return;
+      const source = fs.readFileSync(full, 'utf8');
+      for (const marker of ['EmbedBuilder', 'MessageEmbed', 'embeds:', 'ephemeral: true,']) {
+        assert.ok(!source.includes(marker), `${target} still contains ${marker}`);
+      }
+      // A reply may only be built through the shared builder.
+      const rawReply = /\.(reply|editReply|followUp|send|edit)\(\s*(?:'|`|")/.exec(source);
+      assert.ok(!rawReply, `${target} sends a plain string instead of a Components V2 panel`);
+    };
+    for (const root of roots) walk(root);
   });
 
   await check('every message payload carries the Components V2 flag and no embeds', () => {

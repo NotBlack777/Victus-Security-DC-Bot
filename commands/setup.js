@@ -103,7 +103,6 @@ module.exports = {
     }
 
     // 5. Arm the trap.
-    let permission = null;
     if (!arm) {
       skipped('Arm the trap', 'Left OFF. Run `/toggle on` when you are ready.');
     } else if (!trapChannelOk || !panelOk) {
@@ -114,7 +113,7 @@ module.exports = {
       else failed('Arm the trap', result.message);
     }
 
-    permission = await runPermissionCheck(guild, { deep: arm });
+    const permission = await runPermissionCheck(guild, { deep: arm });
     const report = await actions.buildStatusReport(client, guild);
 
     await interaction.editReply(ui.message(ui.setupPanel({

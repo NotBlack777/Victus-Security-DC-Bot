@@ -51,17 +51,8 @@ function componentsToText(components, out = []) {
 
 function describeToConsole(payload) {
   if (!payload) return;
-  if (payload.content) console.log(`[notify] ${String(payload.content).slice(0, 2000)}`);
   const text = componentsToText(payload.components).join('\n');
   if (text) console.log(`[notify] ${text.slice(0, 4000)}`);
-  // Backwards compatibility: print any legacy embeds that might still be passed.
-  for (const embed of payload.embeds || []) {
-    const data = toJson(embed);
-    if (!data) continue;
-    const title = data.title ? ` | ${data.title}` : '';
-    const description = data.description ? `\n${data.description}` : '';
-    console.log(`[notify] Embed${title}${description}`);
-  }
 }
 
 module.exports = { dmSuperOwner, componentsToText };

@@ -51,7 +51,7 @@ module.exports = {
     if (subcommand === 'add') {
       const result = await actions.whitelistAdd(guild, role.id);
       await interaction.reply(ui.message(
-        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        ui.resultPanel(result),
         { ephemeral: true },
       ));
       return;
@@ -60,7 +60,7 @@ module.exports = {
     const result = await actions.whitelistRemove(guild, role.id);
     if (result.ok || !result.needsConfirm) {
       await interaction.reply(ui.message(
-        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        ui.resultPanel(result),
         { ephemeral: true },
       ));
       return;
@@ -75,7 +75,7 @@ module.exports = {
 
     const forced = await actions.whitelistRemove(guild, role.id, { force: true });
     await interaction.editReply(
-      ui.message(forced.ok ? ui.successPanel(forced.message) : ui.errorPanel(forced.message)),
+      ui.message(ui.resultPanel(forced)),
     );
   },
 };

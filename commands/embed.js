@@ -35,7 +35,7 @@ module.exports = {
       const channel = interaction.options.getChannel('channel', true);
       const result = await actions.embedSend(client, guild, channel.id);
       await interaction.editReply(
-        ui.message(result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message)),
+        ui.message(ui.resultPanel(result)),
       );
       return;
     }
@@ -56,7 +56,7 @@ module.exports = {
 
       const result = await actions.embedRemove(guild);
       await interaction.editReply(
-        ui.message(result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message)),
+        ui.message(ui.resultPanel(result)),
       );
       return;
     }
