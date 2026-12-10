@@ -2,12 +2,13 @@
 
 Anti-spam-bot trap for Discord. Compromised accounts are drawn to channels that real members never post in — this bot uses those channels as traps. Anyone who posts in a **ban channel** without a **whitelisted role** is soft banned: the message and their last 7 days of spam are deleted, they are banned, and they are immediately unbanned.
 
-Built with Node.js and discord.js v14. Every message is written with Discord **Components V2** (containers, sections, text displays, separators, galleries and file components) and its art is rendered on the fly with `@napi-rs/canvas`. The interface is monochrome: no embeds, no accent colours, no emoji. Hierarchy comes from headings, small labels, spacing and separators. No database, no build step — JSON file persistence, ready for FeatherPanel.
+Built with Node.js and discord.js v14. Every message is written with Discord **Components V2** (containers, sections, text displays, separators, galleries and file components) and its art is rendered on the fly with `@napi-rs/canvas`. The ping, status, stats, servers and permission panels are one canvas image each, in the shape of a music-player card. The interface is monochrome: no embeds, no accent colours, no emoji. Hierarchy comes from headings, small labels, spacing and separators. No database, no build step — JSON file persistence, ready for FeatherPanel.
 
 ---
 
 ## What it does
 
+- **Image panels** — `/ping`, `/status`, `/stats`, `!servers` and `/permcheck` render one PNG card: a square mark, an eyebrow, the title, label/value rows and a row of pills. The card is a real image the bot draws, so it looks the same on every phone and desktop.
 - **In-Discord help** — `/help` shows the Components V2 command guide: every command grouped, its usage lines and who can run it. A menu switches group, and `/help command:<name>` shows one command in detail.
 - **One-command setup** — `/setup` whitelists your staff role, adds the trap channel, posts the sticky panel, sets the log channel and arms the trap, then shows a final check. The role, log channel and arming step are optional.
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
@@ -29,7 +30,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 - A Discord application with a bot user
 - **Message Content Intent** enabled (required for `!` DM commands and trap message content logs)
 - **Server Members Intent** enabled (required for member fetching, hierarchy checks and role whitelists)
-- `@napi-rs/canvas` is installed with the other dependencies for the rendered banners. The wordmark and the state marks are drawn as vector geometry, so no font file and no installed font is needed and every host gets the same image. If canvas cannot load, the panels fall back to text-only Components V2, send no attachment and never crash.
+- `@napi-rs/canvas` is installed with the other dependencies for the rendered art. Cards use the bundled Inter font in `assets/fonts` (SIL Open Font License), so no installed font is needed. The banners and badges are drawn as vector geometry and need no font at all. If canvas or the font cannot load, the panels fall back to text-only Components V2, send no attachment and never crash.
 
 ---
 
@@ -395,7 +396,9 @@ utils/
   ui.js                  all Components V2 layouts (trap, status, ping, stats, logs, help)
   help.js               command catalog and grouping for /help
   theme.js               neutral design tokens (paper, ink, muted, hairline)
-  banner.js              canvas-rendered banners and status badges
+  banner.js              canvas-rendered banners, badges and state marks
+  card.js                canvas information cards (ping, status, stats and more)
+assets/fonts/            bundled Inter font for the cards (SIL OFL)
   permissions.js         permission + role hierarchy checks, owner DM reports
   presence.js            presence and application description sync
   sticky.js              sticky trap embed maintenance
@@ -422,4 +425,4 @@ npm run check
 
 Every message the bot sends goes through one shared builder (`ui.basePanel` + `ui.message`) that sets the Components V2 flag, keeps a 3900 character budget so Discord never rejects a long panel, and never adds `content`, `embeds` or an accent colour. `ui.validatePayload` checks a payload against the Components V2 limits: the V2 flag, no accent colour, no emoji, the component count, the action-row and select rules, and the button and option string lengths. The self-check builds every exported panel builder, the trap panel and the sticky edit payload, and fails on any builder that throws or any payload that breaks a limit. All panels live in `utils/ui.js`, so the design is tweaked in one file.
 
-Runs offline: loads every module, validates command definitions, checks that every exported panel builder and every command/DM reply is a valid Components V2 payload, proves the wordmark is drawn without a font, proves the art returns no attachment when canvas is missing, scans for leftover embed or plain-text replies, accent colours and emoji, checks that the public trap panel hides every setting, checks that prefix replies never reach a channel, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the `/help` guide with the group menu and the home button, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.
+Runs offline: loads every module, validates command definitions, checks that every exported panel builder and every command/DM reply is a valid Components V2 payload, proves the wordmark is drawn without a font, proves the art returns no attachment when canvas is missing, checks that a card renders as a PNG with drawn text and that it comes from the cache, scans for leftover embed or plain-text replies, accent colours and emoji, checks that the public trap panel hides every setting, checks that prefix replies never reach a channel, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the `/help` guide with the group menu and the home button, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.
