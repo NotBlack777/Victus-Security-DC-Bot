@@ -412,6 +412,65 @@ function pingPanel(data) {
   });
 }
 
+/**
+ * Result of /setup: one line per step plus the final check.
+ * @param {{ guildName: string, steps: Array<{label: string, state: 'ok'|'skip'|'fail', detail: string}>, report: object|null, permission: object|null }} data
+ */
+function setupPanel({ guildName, steps = [], report = null, permission = null }) {
+  const icons = { ok: '✅', skip: '➖', fail: '❌' };
+  const anyFail = steps.some((step) => step.state === 'fail');
+  const hasIssues = permission ? permission.issues.length > 0 : false;
+  const variant = anyFail || hasIssues ? 'danger' : report?.enabled ? 'success' : 'warning';
+
+  const body = [
+    {
+      label: 'Steps',
+      value: steps.map((step) => `${icons[step.state] ?? '•'} **${step.label}** — ${truncate(step.detail, 500)}`).join('\n'),
+    },
+  ];
+
+  if (report) {
+    body.push({
+      label: 'Final check',
+      value: [
+        `Trap: ${report.enabled ? '🟢 ON' : '🔴 OFF'}`,
+        `Trap channels: \`${report.banChannelCount}\``,
+        `Whitelisted roles: \`${report.whitelistCount}\``,
+        `Log channel: ${report.logChannelId ? `<#${report.logChannelId}>` : '*not set*'}`,
+        `Sticky panel: ${report.embedChannelId ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' *(needs re-post)*'}` : '*not set*'}`,
+        `Trigger mode: \`${report.triggerMode ?? 'all'}\``,
+        `Presence: ${report.presenceIcon} ${report.actualPresence}`,
+      ].join('\n'),
+    });
+  }
+
+  if (permission) {
+    body.push({
+      label: 'Permissions',
+      value: permission.ok
+        ? '✅ All required permissions and channel access are present.'
+        : '❌ Issues found, see below.',
+    });
+    if (permission.issues.length > 0) {
+      body.push({ label: '❌ Issues', value: permission.issues.map((line) => `• ${line}`).join('\n') });
+    }
+    if (permission.warnings.length > 0) {
+      body.push({ label: '⚠️ Warnings', value: permission.warnings.map((line) => `• ${line}`).join('\n') });
+    }
+  }
+
+  return basePanel({
+    accent: variant,
+    banner: variant,
+    title: `🧭 Setup — ${truncate(guildName, 80)}`,
+    description: report?.enabled
+      ? 'The trap is ON. Test it once from a second account and check the log channel.'
+      : 'Setup finished, but the trap is OFF. Run `/toggle on` when you are ready.',
+    body,
+    footer: `${FOOTER} • ${new Date().toUTCString()}`,
+  });
+}
+
 function statsPanel(report) {
   const body = [
     { label: 'All-time caught', value: `\`${report.total}\`` },
@@ -631,6 +690,7 @@ module.exports = {
   permissionPanel,
   statusPanel,
   pingPanel,
+  setupPanel,
   statsPanel,
   helpPanel,
   serversPanel,

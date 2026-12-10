@@ -135,7 +135,7 @@ async function main() {
     });
   }
 
-  const expectedCommands = ['whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode'];
+  const expectedCommands = ['setup', 'whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode'];
   await check('all expected slash commands exist', () => {
     for (const name of expectedCommands) assert.ok(commands.has(name), `missing /${name}`);
     assert.strictEqual(commands.size, expectedCommands.length, 'unexpected extra command');
@@ -294,6 +294,7 @@ async function main() {
         getChannel: (name) => options[name] ?? null,
         getRole: (name) => options[name] ?? null,
         getUser: (name) => options[name] ?? null,
+        getBoolean: (name) => (typeof options[name] === 'boolean' ? options[name] : null),
       },
       reply: async (payload) => { sent.push(payload); interaction.replied = true; return payload; },
       deferReply: async () => { interaction.deferred = true; },
@@ -782,6 +783,40 @@ async function main() {
     await runCommand('embed', { subcommand: 'remove' });
     await actions.embedRemove(guild);
     assert.strictEqual(config.getGuild(guild.id).embedMessageId, null);
+  });
+
+  await check('/setup configures the server in one command and shows a final check', async () => {
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.banChannels = [];
+    guildConfig.whitelistRoles = [];
+    guildConfig.logChannelId = null;
+    guildConfig.embedChannelId = null;
+    guildConfig.embedMessageId = null;
+    guildConfig.enabled = false;
+    config.touch(guildConfig);
+
+    const sent = await runCommand('setup', {
+      options: { trap_channel: channel, staff_role: role, log_channel: channel, arm: true },
+    });
+
+    const after = config.getGuild(guild.id);
+    assert.deepStrictEqual(after.banChannels, [channelId], 'setup must add the trap channel');
+    assert.deepStrictEqual(after.whitelistRoles, [roleId], 'setup must whitelist the staff role');
+    assert.strictEqual(after.logChannelId, channelId, 'setup must set the log channel');
+    assert.ok(after.embedMessageId, 'setup must post the sticky panel');
+    assert.strictEqual(after.enabled, true, 'setup must arm the trap by default');
+
+    const text = textOf(sent[sent.length - 1]);
+    assert.ok(text.includes('Setup'), 'the setup panel must have a title');
+    assert.ok(text.includes('Final check'), 'the setup panel must show the final check');
+    assert.ok(text.includes('✅'), 'a finished step must show a tick');
+
+    // The optional steps can be left out, and the last step can be skipped.
+    config.getGuild(guild.id).enabled = false;
+    const second = await runCommand('setup', { options: { trap_channel: channel, arm: false } });
+    assert.strictEqual(config.getGuild(guild.id).enabled, false, 'arm:false must leave the trap OFF');
+    const secondText = textOf(second[second.length - 1]);
+    assert.ok(secondText.includes('➖'), 'a skipped step must show a dash');
   });
 
   await check('toggle, status, stats, ping and people commands reply', async () => {
