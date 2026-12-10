@@ -8,6 +8,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 
 ## What it does
 
+- **One-command setup** — `/setup` whitelists your staff role, adds the trap channel, posts the sticky panel, sets the log channel and arms the trap, then shows a final check. The role, log channel and arming step are optional.
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
 - **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included, and a purge brings it back. During a rapid burst only the newest copy is posted. It shows a live "Caught" counter.
 - **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
@@ -60,9 +61,10 @@ Works on a phone. The sections below explain each step.
     - **Presence** 🟢/🔴 with ✅
     - **App description** ✅
     - Ban channels, whitelisted roles and log channel show your numbers
-14. Configure:
-    `/whitelist add` → `/banchannel set` → `/embed send` → `/logchannel set`
-15. Arm it: `/toggle on`.
+14. Configure in one step:
+    `/setup trap_channel:#trap-channel staff_role:@YourStaffRole log_channel:#security-logs`
+    The role and the log channel are optional. Add `arm:false` to skip the last step.
+15. Or arm it later: `/toggle on`.
 16. Run `/status` again. Expect:
     - **Trap** 🟢 ON
     - **Presence** 🟢 ON ✅
@@ -123,6 +125,16 @@ On first start `config.json` is created with the trap **OFF**.
 
 ## Quick start (first five minutes)
 
+Run one command:
+
+```
+/setup trap_channel:#trap-channel staff_role:@StaffRole log_channel:#security-logs
+```
+
+`staff_role` and `log_channel` are optional. Add `arm:false` to skip the last step and keep the trap as it is. The reply lists every step and a final check.
+
+The same steps one by one:
+
 1. `/whitelist add role:@YourStaffRole` — members with this role are never caught.
 2. `/banchannel set channel:#trap-channel` — the honeypot channel(s).
 3. `/embed send channel:#trap-channel` — posts the sticky warning panel.
@@ -152,6 +164,7 @@ All replies are ephemeral except the public trap panel. Destructive actions requ
 
 | Command | Description |
 | ------- | ----------- |
+| `/setup <trap_channel> [staff_role] [log_channel] [arm]` | Run the five setup steps in one command and show a final check. `staff_role` and `log_channel` are optional; `arm` defaults to true |
 | `/whitelist add <role>` | Whitelist a role (no duplicates; deleted roles auto-cleaned) |
 | `/whitelist remove <role>` | Remove a whitelisted role; confirm required before clearing the last one |
 | `/whitelist view` | List whitelisted roles |
@@ -355,9 +368,9 @@ The bot needs no inbound ports and opens no web server.
 
 ```
 index.js                 entry point, intents/partials, module loading, login, failsafes
-commands/                slash commands (whitelist, banchannel, embed, toggle, status,
-                         ping, stats, resetstats, prefix, logchannel, owner, junior,
-                         permcheck)
+commands/                slash commands (setup, whitelist, banchannel, embed, toggle,
+                         status, ping, stats, resetstats, prefix, logchannel, owner,
+                         junior, permcheck, triggermode)
 events/                  ready, interactionCreate, messageCreate, guildCreate,
                          messageDelete, error
 utils/
@@ -392,4 +405,4 @@ scripts/check.js         offline self-check (npm run check)
 npm run check
 ```
 
-Runs offline: loads every module, validates command definitions, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering and the serial queue. No Discord token is required.
+Runs offline: loads every module, validates command definitions, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.
