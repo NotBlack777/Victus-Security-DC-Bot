@@ -4,6 +4,8 @@ config.json
 config.backup.json
 config.json.corrupt-*
 config.json.*.tmp
+registration.json
+registration.json.*.tmp
 bot.log
 *.log
 npm-debug.log*
