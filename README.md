@@ -241,7 +241,7 @@ Messages that do not match the mode are ignored: nothing is deleted and the auth
 
 ## Super Owner DM commands
 
-Send the bot a DM starting with `!` (from the `SUPER_OWNER_ID` account only — anyone else is ignored silently).
+Send the bot a DM starting with `!`. Every command is Super Owner only, except `!preview`, which Added Owners may also use. Anyone without a tier is ignored silently.
 
 Commands that act on a server take an optional trailing `[guildId]`. With one server it is chosen automatically; with several, the bot replies with a numbered list and waits 30 seconds for a number. All of these reuse the same code as the slash commands.
 
@@ -249,6 +249,7 @@ Commands that act on a server take an optional trailing `[guildId]`. With one se
 !help
 !servers
 !ping
+!preview
 !status [guildId]
 !stats [guildId]
 !stats reset [guildId]

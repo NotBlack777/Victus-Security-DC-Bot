@@ -11,6 +11,7 @@ const { collectPingData } = require('./system');
 const { CONFIG_PATH } = require('./config');
 const { cleanId } = require('./resolve');
 const { truncate } = require('./format');
+const { getTier, hasTier } = require('./tiers');
 
 /**
  * Super Owner DM commands. Commands that act on a guild accept an optional
@@ -47,8 +48,6 @@ function optionalGuildId(client, ids) {
 }
 
 async function handleDirectMessage(client, message) {
-  const superOwnerId = (process.env.SUPER_OWNER_ID || '').trim();
-  if (!superOwnerId || message.author?.id !== superOwnerId) return;
   if (message.channel?.type !== ChannelType.DM) return;
 
   const content = (message.content || '').trim();
@@ -56,6 +55,11 @@ async function handleDirectMessage(client, message) {
 
   const tokens = content.slice(1).trim().split(/\s+/).filter(Boolean);
   const command = (tokens.shift() || '').toLowerCase();
+
+  // `!preview` is also open to Added Owners. Every other DM command stays
+  // Super Owner only, and anyone else is ignored silently.
+  const tier = getTier(message.author?.id);
+  if (command === 'preview' ? !hasTier(tier, 'owner') : tier !== 'super') return;
 
   try {
     switch (command) {
@@ -112,6 +116,9 @@ async function handleDirectMessage(client, message) {
         return;
       case 'config':
         await commandConfig(message, tokens);
+        return;
+      case 'preview':
+        await commandPreview(message);
         return;
       case 'resync':
         await commandResync(client, message, tokens);
@@ -587,6 +594,16 @@ async function commandConfig(message, tokens) {
     await message.reply(ui.message(ui.configExportPanel(CONFIG_PATH)));
   } catch (err) {
     await replyText(message, `Could not send config.json: ${truncate(err.message, 300)}`);
+  }
+}
+
+/**
+ * Send every banner and badge panel, one message each. A DM is private by
+ * nature, so nothing here can reach a server channel.
+ */
+async function commandPreview(message) {
+  for (const panel of ui.artPreviewPanels()) {
+    await message.reply(ui.message(panel)).catch(() => null);
   }
 }
 

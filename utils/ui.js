@@ -843,12 +843,13 @@ function helpPanel(client) {
   return basePanel({
     eyebrow: hardState('Super Owner DMs'),
     title: 'Commands by direct message',
-    description: 'All commands use the `!` prefix. Commands that act on a server accept an optional trailing `[guildId]`; when the bot is in one server it is used automatically.',
+    description: 'All commands use the `!` prefix. `!preview` is open to Added Owners too; every other command is Super Owner only. Commands that act on a server accept an optional trailing `[guildId]`; when the bot is in one server it is used automatically.',
     body: [
       field('General', [
         '`!help` — this message',
         '`!servers` — list servers, state and channel counts',
         '`!ping` — latency and system information',
+        '`!preview` — every banner and badge panel, one message each',
         '`!config export` — receive config.json as a file',
       ].join('\n')),
       field('Trap control', [
@@ -976,6 +977,66 @@ function configExportPanel(filePath) {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Canvas art preview (DM only)                                                */
+/* -------------------------------------------------------------------------- */
+
+// Every variant the canvas renderer can draw.
+const BANNER_VARIANTS = ['brand', 'danger', 'trap'];
+const BADGE_VARIANTS = ['brand', 'success', 'warning', 'danger', 'info', 'neutral'];
+
+/**
+ * One panel that shows a single canvas variant, so all art can be seen without
+ * a real trap event.
+ * @param {{ kind: 'banner'|'badge', variant: string }} options
+ */
+function previewPanel({ kind, variant }) {
+  const banner = kind === 'banner' ? variant : null;
+  const badge = kind === 'banner' ? 'brand' : variant;
+
+  return basePanel({
+    banner,
+    badge,
+    eyebrow: hardState('Preview'),
+    title: `${kind === 'banner' ? 'Banner' : 'Badge'}: ${variant}`,
+    description: kind === 'banner'
+      ? `The \`${variant}\` banner is the wide image at the top. The \`brand\` badge is the thumbnail next to this heading.`
+      : `The \`${variant}\` badge is the square thumbnail next to this heading. This panel has no banner.`,
+    body: [
+      field('Kind', kind === 'banner' ? 'Banner in a media gallery' : 'Badge as a section thumbnail'),
+    ],
+  });
+}
+
+/**
+ * The whole art tour: one overview, then one panel per banner and per badge.
+ * @returns {Array<ReturnType<typeof basePanel>>}
+ */
+function artPreviewPanels() {
+  const artReady = BANNER_VARIANTS.every((variant) => renderBanner(variant))
+    && BADGE_VARIANTS.every((variant) => renderBadge(variant));
+
+  const overview = basePanel({
+    badge: 'info',
+    eyebrow: hardState('Preview'),
+    title: 'Canvas art',
+    description: artReady
+      ? 'Every banner and badge is sent below, one panel each. No trap event runs.'
+      : 'Canvas is not available on this host. The panels below use the text-only fallback and attach no image.',
+    body: [
+      field('Banners', BANNER_VARIANTS.map((variant) => `\`${variant}\``).join(' · ')),
+      field('Badges', BADGE_VARIANTS.map((variant) => `\`${variant}\``).join(' · ')),
+      field('Total', `\`${BANNER_VARIANTS.length + BADGE_VARIANTS.length}\` panels follow this one.`),
+    ],
+  });
+
+  return [
+    overview,
+    ...BANNER_VARIANTS.map((variant) => previewPanel({ kind: 'banner', variant })),
+    ...BADGE_VARIANTS.map((variant) => previewPanel({ kind: 'badge', variant })),
+  ];
+}
+
+/* -------------------------------------------------------------------------- */
 /* Button rows                                                                 */
 /* -------------------------------------------------------------------------- */
 
@@ -1003,6 +1064,10 @@ module.exports = {
   MAX_COMPONENTS,
   TEXT_LIMIT,
   TEXT_BUDGET,
+  BANNER_VARIANTS,
+  BADGE_VARIANTS,
+  previewPanel,
+  artPreviewPanels,
   validatePayload,
   resultPanel,
   successPanel,
