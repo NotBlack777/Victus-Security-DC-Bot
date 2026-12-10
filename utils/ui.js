@@ -43,6 +43,17 @@ const { truncate, discordTimestamp, formatDuration, formatBytes } = require('./f
 const FOOTER = 'Victus Security';
 const IS_V2 = MessageFlags.IsComponentsV2;
 
+// Discord limits for a Components V2 message. A message may hold 40 components
+// and 4000 characters across every text field, so the shared builder below
+// keeps a little margin and spends one running text budget.
+const MAX_COMPONENTS = 40;
+const TEXT_LIMIT = 4000;
+const TEXT_BUDGET = 3900;
+
+// Component types Discord accepts at the top level of a V2 message.
+const TOP_LEVEL_TYPES = new Set([1, 9, 10, 12, 13, 14, 17]);
+const ACTION_ROW_TYPES = new Set([2, 3, 5, 6, 7, 8]);
+
 const TRIGGER_RULES = {
   all: 'Any message sent in this channel',
   links: 'Any message with a link',
@@ -103,6 +114,16 @@ function basePanel({
   const files = [];
   const plain = [];
 
+  // One budget shared by every text field, so a long panel is trimmed instead
+  // of being rejected by Discord for breaking the 4000 character limit.
+  let budget = TEXT_BUDGET;
+  const spend = (value, limit = 3500) => {
+    if (budget <= 0) return '';
+    const out = truncate(String(value ?? ''), Math.max(0, Math.min(limit, budget)));
+    budget -= out.length;
+    return out;
+  };
+
   if (banner) {
     const asset = bannerAsset(banner);
     if (asset) {
@@ -125,22 +146,27 @@ function basePanel({
   }
 
   if (title) {
-    const heading = `${'#'.repeat(Math.max(1, Math.min(3, titleLevel)))} ${title}`;
-    if (thumbUrl) {
-      container.addSectionComponents(
-        new SectionBuilder()
-          .addTextDisplayComponents(text(heading))
-          .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl).setDescription('Victus Security')),
-      );
-    } else {
-      container.addTextDisplayComponents(text(heading));
+    const heading = spend(`${'#'.repeat(Math.max(1, Math.min(3, titleLevel)))} ${title}`, 250);
+    if (heading) {
+      if (thumbUrl) {
+        container.addSectionComponents(
+          new SectionBuilder()
+            .addTextDisplayComponents(text(heading))
+            .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl).setDescription('Victus Security')),
+        );
+      } else {
+        container.addTextDisplayComponents(text(heading));
+      }
     }
     plain.push(title);
   }
 
   if (description) {
-    if (title) container.addSeparatorComponents(divider());
-    container.addTextDisplayComponents(text(truncate(description, 3500)));
+    const copy = spend(description, 3500);
+    if (copy) {
+      if (title) container.addSeparatorComponents(divider());
+      container.addTextDisplayComponents(text(copy));
+    }
     plain.push(description);
   }
 
@@ -150,20 +176,25 @@ function basePanel({
   for (const item of body) {
     if (!item) continue;
     if (typeof item === 'string') {
-      container.addTextDisplayComponents(text(truncate(item, 3500)));
+      const chunk = spend(item, 3500);
+      if (chunk) container.addTextDisplayComponents(text(chunk));
       plain.push(item);
     } else if (item.row) {
       if (title || description || hasBodyContent) container.addSeparatorComponents(divider());
       container.addActionRowComponents(item.row);
     } else if (item.label !== undefined) {
-      container.addTextDisplayComponents(text(`**${item.label}**\n${truncate(item.value, 3500)}`));
+      const chunk = spend(`**${item.label}**\n${item.value}`, 3500);
+      if (chunk) container.addTextDisplayComponents(text(chunk));
       plain.push(`${item.label}: ${item.value}`);
     }
   }
 
   if (footer !== null) {
-    container.addSeparatorComponents(divider());
-    container.addTextDisplayComponents(text(`-# ${footer}`));
+    const mark = spend(`-# ${footer}`, 200);
+    if (mark) {
+      container.addSeparatorComponents(divider());
+      container.addTextDisplayComponents(text(mark));
+    }
   }
 
   return { components: [container], files, plain: plain.join('\n') };
@@ -176,11 +207,101 @@ function basePanel({
  */
 function message(panel, { ephemeral = false } = {}) {
   const payload = {
-    components: panel.components,
+    components: panel.components ?? [],
     flags: IS_V2 | (ephemeral ? MessageFlags.Ephemeral : 0),
   };
   if (panel.files && panel.files.length > 0) payload.files = panel.files;
+  // Keep any allowed-mentions rules the panel asked for; the client default
+  // (users only, no reply ping) applies otherwise.
+  if (panel.allowedMentions) payload.allowedMentions = panel.allowedMentions;
   return payload;
+}
+
+/**
+ * Check a Components V2 payload against the limits Discord enforces.
+ * Used by the self-check so a broken panel is caught before it is sent.
+ * @param {object} payload
+ * @returns {string[]} problems; an empty list means the payload is valid
+ */
+function validatePayload(payload) {
+  const problems = [];
+  if (!payload || typeof payload !== 'object') return ['payload is not an object'];
+  if ((payload.flags & IS_V2) !== IS_V2) problems.push('missing IsComponentsV2 flag');
+  if ('content' in payload) problems.push('content is not allowed with Components V2');
+  if ('embeds' in payload) problems.push('embeds are not allowed with Components V2');
+  if (payload.poll) problems.push('polls are not allowed with Components V2');
+  if (payload.stickers) problems.push('stickers are not allowed with Components V2');
+
+  const components = payload.components ?? [];
+  if (!Array.isArray(components) || components.length === 0) problems.push('no components');
+
+  const fileNames = new Set((payload.files ?? []).map((file) => String(file?.name ?? file?.attachment ?? '')));
+  const attachments = new Set();
+  let count = 0;
+  let chars = 0;
+
+  const collectAttachments = (value) => {
+    if (typeof value === 'string') {
+      if (value.startsWith('attachment://')) attachments.add(value.slice('attachment://'.length));
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const entry of value) collectAttachments(entry);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      for (const entry of Object.values(value)) collectAttachments(entry);
+    }
+  };
+
+  const walk = (list, depth) => {
+    for (const raw of list ?? []) {
+      const component = typeof raw?.toJSON === 'function' ? raw.toJSON() : raw;
+      if (!component) continue;
+      count += 1;
+
+      if (depth === 0 && !TOP_LEVEL_TYPES.has(component.type)) {
+        problems.push(`top-level component type ${component.type} is not allowed`);
+      }
+      if (component.type === 17 && depth !== 0) problems.push('containers cannot be nested');
+
+      if (component.type === 1) {
+        const children = component.components ?? [];
+        if (children.length === 0) problems.push('empty action row');
+        if (children.length > 5) problems.push('an action row holds more than 5 components');
+        if (children.some((child) => !ACTION_ROW_TYPES.has(child.type))) {
+          problems.push('an action row holds an unsupported component');
+        }
+        const selects = children.filter((child) => child.type >= 3 && child.type <= 8);
+        if (selects.length > 0 && children.length > 1) problems.push('a select menu must be alone in its action row');
+      }
+
+      if (component.type === 9) {
+        const displays = (component.components ?? []).filter((child) => child.type === 10).length;
+        if (displays < 1 || displays > 3) problems.push('a section needs 1 to 3 text displays');
+      }
+
+      for (const field of ['content', 'label', 'placeholder', 'description', 'title']) {
+        if (typeof component[field] === 'string') {
+          chars += component[field].length;
+          if (component[field].length > TEXT_LIMIT) {
+            problems.push(`${field} is longer than ${TEXT_LIMIT} characters`);
+          }
+        }
+      }
+
+      collectAttachments(component);
+      walk(component.components, depth + 1);
+    }
+  };
+
+  walk(components, 0);
+  for (const name of attachments) {
+    if (!fileNames.has(name)) problems.push(`no attachment for ${name}`);
+  }
+  if (count > MAX_COMPONENTS) problems.push(`too many components (${count})`);
+  if (chars > TEXT_LIMIT) problems.push(`text is longer than ${TEXT_LIMIT} characters (${chars})`);
+  return problems;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -201,6 +322,17 @@ function warningPanel(description, title = 'Warning') {
 
 function infoPanel(title, description, body = []) {
   return basePanel({ accent: 'info', badge: 'info', title, description, body });
+}
+
+/**
+ * The one shared result panel: a tick for a success, a cross for a failure.
+ * Every command and DM command uses this instead of repeating the ternary.
+ * @param {{ ok: boolean, message: string }} result
+ */
+function resultPanel(result) {
+  return result?.ok
+    ? successPanel(result.message)
+    : errorPanel(result?.message ?? 'The action failed.');
 }
 
 /** A compact text-only panel with no banner, badge or footer. */
@@ -506,7 +638,7 @@ function statsPanel(report) {
 /* -------------------------------------------------------------------------- */
 
 /** The group selector shared by every help panel. */
-function helpRow(groups, selected = null, { home = false } = {}) {
+function helpRow(groups, selected = null) {
   const choices = groups
     .filter((group) => group.commands.length > 0)
     .slice(0, 25)
@@ -516,17 +648,20 @@ function helpRow(groups, selected = null, { home = false } = {}) {
       .setDescription(truncate(`${group.commands.length} command${group.commands.length === 1 ? '' : 's'}`, 100))
       .setDefault(group.key === selected));
 
-  const row = new ActionRowBuilder().addComponents(
+  // A select menu must be alone in its action row, so the home button gets a
+  // row of its own.
+  return new ActionRowBuilder().addComponents(
     new StringSelectMenuBuilder()
       .setCustomId('help:group')
       .setPlaceholder('Choose a group')
       .addOptions(...choices),
   );
+}
 
-  if (home) {
-    row.addComponents(button({ customId: 'help:home', label: 'All commands', emoji: '🏠' }));
-  }
-  return row;
+function helpHomeRow() {
+  return new ActionRowBuilder().addComponents(
+    button({ customId: 'help:home', label: 'All commands', emoji: '🏠' }),
+  );
 }
 
 /**
@@ -547,7 +682,8 @@ function helpMenuPanel(client, { selected = null } = {}) {
         `-# ${entry.access}`,
       ].join('\n'),
     }));
-    body.push({ row: helpRow(groups, group.key, { home: true }) });
+    body.push({ row: helpRow(groups, group.key) });
+    body.push({ row: helpHomeRow() });
 
     return basePanel({
       accent: 'brand',
@@ -607,7 +743,8 @@ function helpCommandPanel(client, name) {
       { label: 'Usage', value: entry.usage.map((line) => `\`${line}\``).join('\n') },
       { label: 'Who can run it', value: entry.access },
       { label: 'Group', value: group ? group.label : 'Other' },
-      { row: helpRow(groups, entry.group, { home: true }) },
+      { row: helpRow(groups, entry.group) },
+      { row: helpHomeRow() },
     ],
     footer: `${FOOTER} • /help for the full list`,
   });
@@ -790,6 +927,11 @@ module.exports = {
   divider,
   buttonRow,
   button,
+  MAX_COMPONENTS,
+  TEXT_LIMIT,
+  TEXT_BUDGET,
+  validatePayload,
+  resultPanel,
   successPanel,
   errorPanel,
   warningPanel,

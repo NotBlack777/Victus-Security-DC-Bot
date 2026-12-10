@@ -23,7 +23,7 @@ const SELECT_TIMEOUT = 30_000;
 
 const reply = (message, panel) => message.reply(ui.message(panel)).catch(() => null);
 const replyText = (message, content) => message.reply(ui.message(ui.notePanel(content))).catch(() => null);
-const replyResult = (message, result) => reply(message, result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message));
+const replyResult = (message, result) => reply(message, ui.resultPanel(result));
 
 /** Show the action result, asking for a DM confirmation first when the action needs one. */
 async function removeWithConfirm(message, result, title, force) {

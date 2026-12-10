@@ -39,9 +39,6 @@ module.exports = {
       ? await actions.prefixSet(guild, interaction.options.getString('prefix', true))
       : await actions.prefixRemove(guild);
 
-    await interaction.reply(ui.message(
-      result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
-      { ephemeral: true },
-    ));
+    await interaction.reply(ui.message(ui.resultPanel(result), { ephemeral: true }));
   },
 };

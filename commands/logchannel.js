@@ -39,16 +39,13 @@ module.exports = {
       const channel = interaction.options.getChannel('channel', true);
       const result = await actions.logChannelSet(guild, channel.id);
       await interaction.reply(ui.message(
-        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        ui.resultPanel(result),
         { ephemeral: true },
       ));
       return;
     }
 
     const result = await actions.logChannelRemove(guild);
-    await interaction.reply(ui.message(
-      result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
-      { ephemeral: true },
-    ));
+    await interaction.reply(ui.message(ui.resultPanel(result), { ephemeral: true }));
   },
 };

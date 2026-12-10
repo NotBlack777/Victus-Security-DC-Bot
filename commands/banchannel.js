@@ -51,7 +51,7 @@ module.exports = {
     if (subcommand === 'set') {
       const result = await actions.banChannelSet(guild, channel.id);
       await interaction.reply(ui.message(
-        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        ui.resultPanel(result),
         { ephemeral: true },
       ));
       return;
@@ -60,7 +60,7 @@ module.exports = {
     const result = await actions.banChannelRemove(guild, channel.id);
     if (result.ok || !result.needsConfirm) {
       await interaction.reply(ui.message(
-        result.ok ? ui.successPanel(result.message) : ui.errorPanel(result.message),
+        ui.resultPanel(result),
         { ephemeral: true },
       ));
       return;
@@ -75,7 +75,7 @@ module.exports = {
 
     const forced = await actions.banChannelRemove(guild, channel.id, { force: true });
     await interaction.editReply(
-      ui.message(forced.ok ? ui.successPanel(forced.message) : ui.errorPanel(forced.message)),
+      ui.message(ui.resultPanel(forced)),
     );
   },
 };
