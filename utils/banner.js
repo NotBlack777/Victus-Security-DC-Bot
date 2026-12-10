@@ -115,9 +115,12 @@ function drawV(ctx, cx, cy, size, lineWidth, color) {
   ctx.restore();
 }
 
-/** Quiet state glyphs, drawn with the same weight as the V. */
-function drawStateGlyph(ctx, variant, size) {
-  const center = BADGE_SIZE / 2;
+/**
+ * Quiet state glyphs, drawn with the same weight as the V.
+ * @param {number} size glyph size in pixels
+ * @param {number} [center] centre of the glyph in pixels; badges use their middle
+ */
+function drawStateGlyph(ctx, variant, size, center = BADGE_SIZE / 2) {
   const half = size / 2;
   ctx.save();
   ctx.strokeStyle = HEX.white;
@@ -249,4 +252,4 @@ function render(kind, variant, draw) {
   return result;
 }
 
-module.exports = { renderBanner, renderBadge, BANNER_WIDTH, BANNER_HEIGHT, BADGE_SIZE };
+module.exports = { renderBanner, renderBadge, drawStateGlyph, BANNER_WIDTH, BANNER_HEIGHT, BADGE_SIZE };

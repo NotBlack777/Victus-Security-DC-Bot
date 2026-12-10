@@ -76,6 +76,17 @@ function assertV2(payload, label) {
   assert.ok((payload.flags & 32768) === 32768, `${label} is missing the Components V2 flag`);
 }
 
+/** Assert that a panel leads with a rendered canvas card and keeps the footer. */
+function assertCardPanel(panel, label) {
+  const names = (panel.files ?? []).map((file) => String(file.name ?? ''));
+  assert.ok(
+    names.some((name) => name.startsWith('victus-card-')),
+    `${label} must attach a rendered card (${names.join(', ') || 'no files'})`,
+  );
+  assert.strictEqual(containerOf(panel).type, 17, `${label} must be a Components V2 container`);
+  assert.ok(textOf(panel).includes('Victus Security'), `${label} must keep the footer`);
+}
+
 // The self-check needs a clean config to exercise defaults and corruption
 // handling. Snapshot any real config first and restore it afterwards so running
 // `npm run check` never destroys a live configuration.
@@ -551,8 +562,7 @@ async function main() {
     assert.strictEqual(report.total, 2);
     assert.strictEqual(report.recent.length, 2);
     const panel = ui.statsPanel(report);
-    assert.strictEqual(containerOf(panel).type, 17, 'stats panel must be a Components V2 container');
-    assert.ok(textOf(panel).includes('CATCH LOG'));
+    assertCardPanel(panel, 'stats panel');
   });
 
   await check('trap soft bans, DMs, unbans and logs', async () => {
@@ -1087,7 +1097,8 @@ async function main() {
 
     try {
       const panels = ui.artPreviewPanels();
-      const expected = 1 + ui.BANNER_VARIANTS.length + ui.BADGE_VARIANTS.length;
+      // One overview, one card, then one panel per banner and per badge.
+      const expected = 2 + ui.BANNER_VARIANTS.length + ui.BADGE_VARIANTS.length;
       assert.strictEqual(panels.length, expected, 'one panel per variant plus the overview');
       for (const panel of panels) assertV2(ui.message(panel), 'preview panel');
 
@@ -1100,8 +1111,10 @@ async function main() {
         assert.ok(titles.some((entry) => entry.includes(`Badge: ${variant}`)), `no panel for the ${variant} badge`);
       }
 
+      const cardPreview = ui.previewPanel({ kind: 'card', variant: 'card' });
       const bannerPanel = ui.previewPanel({ kind: 'banner', variant: 'trap' });
       const badgePanel = ui.previewPanel({ kind: 'badge', variant: 'info' });
+      assert.ok(cardPreview.files.length > 0, 'a card preview must attach an image');
       assert.ok(bannerPanel.files.length > 0, 'a banner preview must attach an image');
       assert.ok(badgePanel.files.length > 0, 'a badge preview must attach an image');
 
@@ -1217,12 +1230,9 @@ async function main() {
       embedMessageId: '444444444444444444',
       triggerMode: 'links',
     });
-    const statusText = textOf(status);
-    assert.ok(statusText.includes('Trigger mode'));
-    assert.ok(statusText.includes('links'));
-    assert.ok(statusText.includes('TRAP STATUS'));
+    assertCardPanel(status, 'status panel');
 
-    assert.ok(textOf(ui.pingPanel({
+    assertCardPanel(ui.pingPanel({
       apiLatency: 12,
       wsLatency: 30,
       rss: 100000000,
@@ -1236,11 +1246,11 @@ async function main() {
       guildCount: 1,
       platform: 'linux/x64',
       shardCount: 1,
-    })).includes('Latency'));
+    }), 'ping panel');
 
     assert.ok(textOf(ui.helpPanel(fakeClient)).includes('SUPER OWNER DMS'));
-    assert.ok(textOf(ui.serversPanel(fakeClient)).includes('SERVERS'));
-    assert.ok(textOf(ui.permissionPanel({
+    assertCardPanel(ui.serversPanel(fakeClient), 'servers panel');
+    assertCardPanel(ui.permissionPanel({
       guildId: guild.id,
       guildName: 'Test Guild',
       ok: true,
@@ -1248,7 +1258,7 @@ async function main() {
       botTopRole: 'Bot',
       issues: [],
       warnings: [],
-    })).includes('PERMISSION CHECK'));
+    }), 'permission panel');
     assert.ok(textOf(ui.trapLogPanel({
       guild: { name: 'Test Guild' },
       author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
@@ -1337,6 +1347,10 @@ async function main() {
         apiLatency: 12, wsLatency: 30, rss: 100000000, heapUsed: 50000000, heapTotal: 80000000,
         cpuPercent: 1.5, clientUptime: 10000, processUptime: 20000, nodeVersion: process.version,
         djsVersion: '14.0.0', guildCount: 1, platform: 'linux/x64', shardCount: 1,
+      })],
+      ['card panel', ui.cardPanel({
+        card: { eyebrow: 'Card', title: 'Card', rows: [{ label: 'One', value: 'Two' }] },
+        fallback: () => ui.notePanel('Text fallback.'),
       })],
       ['setup panel', ui.setupPanel(setupReport)],
       ['stats panel', ui.statsPanel({ guildName: 'Test Guild', total: 2, today: 1, week: 2, recent: [] })],
@@ -1448,6 +1462,10 @@ async function main() {
         apiLatency: 12, wsLatency: 30, rss: 100000000, heapUsed: 50000000, heapTotal: 80000000,
         cpuPercent: 1.5, clientUptime: 10000, processUptime: 20000, nodeVersion: process.version,
         djsVersion: '14.0.0', guildCount: 1, platform: 'linux/x64', shardCount: 1,
+      }),
+      cardPanel: () => ui.cardPanel({
+        card: { eyebrow: 'Card', title: 'Card', rows: [{ label: 'One', value: 'Two' }] },
+        fallback: () => ui.notePanel('Text fallback.'),
       }),
       setupPanel: () => ui.setupPanel({
         guildName: 'Test Guild',
@@ -1655,6 +1673,65 @@ async function main() {
       assert.ok(banner.name === 'victus-banner-brand.png');
     }
     if (badge) assert.ok(isPng(badge.buffer), 'badge is not a PNG');
+  });
+
+  await check('canvas cards render as PNG and fall back to text', async () => {
+    const cardPath = require.resolve('../utils/card');
+    const card = require(cardPath);
+    const spec = {
+      eyebrow: 'System',
+      title: 'Ping',
+      subtitle: 'Latency and load',
+      rows: [{ label: 'API latency', value: '12 ms' }],
+      pills: ['API 12 ms'],
+      mark: 'brand',
+    };
+
+    assert.strictEqual(card.renderCard(null), null, 'no spec means no card');
+    assert.strictEqual(card.renderCard({ rows: [] }), null, 'a card needs a title or an eyebrow');
+
+    let lib = null;
+    try {
+      lib = require('@napi-rs/canvas');
+    } catch {
+      lib = null;
+    }
+
+    if (lib) {
+      const image = card.renderCard(spec);
+      assert.ok(image, 'a card must render when canvas and the bundled font are present');
+      assert.ok(isPng(image.buffer), 'card is not a PNG');
+      assert.ok(image.name.startsWith('victus-card-'), 'the card needs its own file name');
+      assert.strictEqual(card.renderCard(spec), image, 'an unchanged card must come from the cache');
+      assert.ok(image.buffer.length > 3000, 'the card is too small to hold text');
+
+      // The title sits right of the mark, so ink there proves text was drawn.
+      const loaded = await lib.loadImage(image.buffer);
+      const canvas = lib.createCanvas(loaded.width, loaded.height);
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(loaded, 0, 0);
+      const { data } = ctx.getImageData(250, 40, 600, 120);
+      let ink = 0;
+      for (let i = 0; i < data.length; i += 4) if (data[i] < 80) ink += 1;
+      assert.ok(ink > 400, `the card title is missing (${ink} ink pixels)`);
+    }
+
+    // Without canvas the card is null, so every panel keeps its text version.
+    const Module = require('node:module');
+    const originalLoad = Module._load;
+    delete require.cache[cardPath];
+    Module._load = function patchedLoad(request, ...rest) {
+      if (request === '@napi-rs/canvas') throw new Error('blocked for the check');
+      return originalLoad.call(this, request, ...rest);
+    };
+    try {
+      const blockedCard = require(cardPath);
+      assert.strictEqual(blockedCard.renderCard(spec), null, 'a missing canvas must give no card');
+    } finally {
+      Module._load = originalLoad;
+      delete require.cache[cardPath];
+      require(cardPath);
+    }
   });
 
   await check('serial queue preserves order and spacing', async () => {

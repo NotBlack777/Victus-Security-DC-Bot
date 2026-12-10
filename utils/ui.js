@@ -43,6 +43,7 @@ const {
 
 const { buildCatalog } = require('./help');
 const { renderBanner, renderBadge } = require('./banner');
+const { renderCard } = require('./card');
 const { truncate, discordTimestamp, formatDuration, formatBytes } = require('./format');
 
 const FOOTER = 'Victus Security';
@@ -99,6 +100,34 @@ function badgeAsset(variant) {
   return { url: `attachment://${image.name}`, file: new AttachmentBuilder(image.buffer, { name: image.name }) };
 }
 
+/** A card is one rendered PNG with the whole overview inside it. */
+function cardAsset(spec) {
+  const image = renderCard(spec);
+  if (!image) return null;
+  return { url: `attachment://${image.name}`, file: new AttachmentBuilder(image.buffer, { name: image.name }) };
+}
+
+/** A clock age in plain words, for text that goes into a card. */
+function plainAge(milliseconds) {
+  if (!Number.isFinite(milliseconds)) return 'unknown time';
+  const seconds = Math.max(0, Math.floor((Date.now() - milliseconds) / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+/** Strip markdown and mentions, because a card draws plain text only. */
+function plainText(value, max = 600) {
+  return truncate(String(value ?? '')
+    .replace(/<#(\d+)>/g, '#$1')
+    .replace(/<@!?(\d+)>/g, '@$1')
+    .replace(/<t:(\d+):[a-zA-Z]>/g, (match, seconds) => plainAge(Number(seconds) * 1000))
+    .replace(/\*\*/g, '')
+    .replace(/`/g, ''), max);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Base panel                                                                  */
 /* -------------------------------------------------------------------------- */
@@ -120,6 +149,7 @@ function badgeAsset(variant) {
  */
 function basePanel({
   banner = null,
+  card = null,
   badge = null,
   thumbnailUrl = null,
   eyebrow = null,
@@ -143,7 +173,25 @@ function basePanel({
     return out;
   };
 
-  if (banner) {
+  // The card, when one is given, is the whole overview and takes the place of
+  // the banner. A card replaces its text body in the panels that use it.
+  let artAdded = false;
+  if (card) {
+    const asset = cardAsset(card);
+    if (asset) {
+      container.addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder()
+            .setURL(asset.url)
+            .setDescription(truncate(card.title ?? FOOTER, 200)),
+        ),
+      );
+      files.push(asset.file);
+      artAdded = true;
+    }
+  }
+
+  if (!artAdded && banner) {
     const asset = bannerAsset(banner);
     if (asset) {
       container.addMediaGalleryComponents(
@@ -248,6 +296,40 @@ function basePanel({
   }
 
   return { components: [container], files, plain: plain.join('\n') };
+}
+
+/**
+ * A panel made of one card image, an optional button row and the footer.
+ * `fallback` returns the text panel for hosts that cannot render a card.
+ * @param {{ card: object, actions?: Array<object>, fallback: () => ReturnType<typeof basePanel> }} options
+ */
+function cardPanel({ card, actions = [], fallback }) {
+  const asset = cardAsset(card);
+  if (!asset) return fallback();
+
+  const container = new ContainerBuilder();
+  container.addMediaGalleryComponents(
+    new MediaGalleryBuilder().addItems(
+      new MediaGalleryItemBuilder()
+        .setURL(asset.url)
+        .setDescription(truncate(card.title ?? FOOTER, 200)),
+    ),
+  );
+
+  for (const row of actions) {
+    if (!row) continue;
+    container.addSeparatorComponents(divider());
+    container.addActionRowComponents(row);
+  }
+
+  container.addSeparatorComponents(divider());
+  container.addTextDisplayComponents(text(`-# ${FOOTER}`));
+
+  return {
+    components: [container],
+    files: [asset.file],
+    plain: [card.eyebrow, card.title, card.subtitle].filter(Boolean).join(' '),
+  };
 }
 
 /**
@@ -576,86 +658,199 @@ function alertPanel(title, description) {
 function permissionPanel(report, note = null) {
   const clean = report.ok && report.warnings.length === 0;
   const state = clean ? 'success' : report.ok ? 'warning' : 'danger';
-  const body = [];
-  if (note) body.push(note);
-  body.push(
-    field('Administrator', report.admin ? 'Granted' : 'Not granted (single permissions are checked instead)'),
-    field('Bot top role', truncate(report.botTopRole || 'unknown', 100)),
-    field('Server', `\`${report.guildId}\``),
-  );
 
+  // Shown when the host cannot render a card.
+  const textPanel = () => {
+    const body = [];
+    if (note) body.push(note);
+    body.push(
+      field('Administrator', report.admin ? 'Granted' : 'Not granted (single permissions are checked instead)'),
+      field('Bot top role', truncate(report.botTopRole || 'unknown', 100)),
+      field('Server', `\`${report.guildId}\``),
+    );
+
+    if (report.issues.length > 0) {
+      body.push(field('Issues', report.issues.map((line) => `• ${line}`).join('\n')));
+    }
+    if (report.warnings.length > 0) {
+      body.push(field('Warnings', report.warnings.map((line) => `• ${line}`).join('\n')));
+    }
+    if (clean) {
+      body.push(field('Checked', '• Core permissions\n• Trap, log and panel channels\n• Role hierarchy'));
+    }
+    body.push(field(
+      'Hierarchy note',
+      report.deep === false
+        ? 'The member hierarchy was not scanned because the trap is OFF. Run `/permcheck` for the full scan.'
+        : 'Administrator does not bypass role hierarchy. The server owner is always skipped.',
+    ));
+
+    return basePanel({
+      badge: state,
+      eyebrow: hardState('Permission check'),
+      title: truncate(report.guildName, 80),
+      description: clean
+        ? 'Every required permission is present and the hierarchy allows soft bans.'
+        : 'The bot needs attention before the trap can work reliably.',
+      body,
+    });
+  };
+
+  const rows = [];
+  if (note) rows.push({ label: 'Note', value: plainText(note) });
+  rows.push(
+    { label: 'Administrator', value: report.admin ? 'Granted' : 'Not granted (single permissions are checked instead)' },
+    { label: 'Bot top role', value: truncate(report.botTopRole || 'unknown', 100) },
+    { label: 'Server', value: String(report.guildId) },
+  );
   if (report.issues.length > 0) {
-    body.push(field('Issues', report.issues.map((line) => `• ${line}`).join('\n')));
+    rows.push({ label: 'Issues', value: report.issues.map((line) => `• ${plainText(line, 200)}`).join('\n') });
   }
   if (report.warnings.length > 0) {
-    body.push(field('Warnings', report.warnings.map((line) => `• ${line}`).join('\n')));
+    rows.push({ label: 'Warnings', value: report.warnings.map((line) => `• ${plainText(line, 200)}`).join('\n') });
   }
-  if (clean) {
-    body.push(field('Checked', '• Core permissions\n• Trap, log and panel channels\n• Role hierarchy'));
-  }
-  body.push(field(
-    'Hierarchy note',
-    report.deep === false
-      ? 'The member hierarchy was not scanned because the trap is OFF. Run `/permcheck` for the full scan.'
+  rows.push({
+    label: 'Hierarchy',
+    value: report.deep === false
+      ? 'The member hierarchy was not scanned because the trap is OFF.'
       : 'Administrator does not bypass role hierarchy. The server owner is always skipped.',
-  ));
+  });
 
-  return basePanel({
-    badge: state,
-    eyebrow: hardState('Permission check'),
-    title: truncate(report.guildName, 80),
-    description: clean
-      ? 'Every required permission is present and the hierarchy allows soft bans.'
-      : 'The bot needs attention before the trap can work reliably.',
-    body,
+  return cardPanel({
+    card: {
+      eyebrow: 'Permission check',
+      title: truncate(report.guildName, 80),
+      subtitle: clean
+        ? 'Every required permission is present and the hierarchy allows soft bans.'
+        : 'The bot needs attention before the trap can work reliably.',
+      rows,
+      pills: [
+        clean ? 'All checks pass' : report.ok ? 'Warnings' : 'Issues',
+        `${report.issues.length} issue(s)`,
+        `${report.warnings.length} warning(s)`,
+        report.admin ? 'Administrator' : 'Single permissions',
+      ],
+      mark: state,
+    },
+    fallback: textPanel,
   });
 }
 
 function statusPanel(report, row = null, note = null) {
   const on = Boolean(report.enabled);
-  const body = [];
-  if (note) body.push(note);
-  body.push(
-    field('Trap', on ? '**ON** — messages in trap channels trigger a soft ban' : '**OFF** — trap channels are ignored'),
-    field('Presence', `${report.actualPresence} (${report.presenceMatches ? 'matches' : 'differs from expected'})`),
-    field('App description', report.description === null
-      ? 'Unavailable'
-      : `${truncate(report.description || '(empty)', 60)} (${report.descriptionMatches ? 'matches' : 'differs'})`),
-    field('Uptime', formatDuration(report.uptimeMs)),
-    field('Trap channels', `\`${report.banChannelCount}\``),
-    field('Whitelisted roles', `\`${report.whitelistCount}\``),
-    field('Trigger mode', `\`${report.triggerMode ?? 'all'}\``),
-    field('Log channel', report.logChannelId ? `<#${report.logChannelId}>` : '*not set*'),
-    field('Sticky panel', report.embedChannelId
-      ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' (needs a re-post)'}`
-      : '*not set*'),
-    field('Prefix', report.prefix ? `\`${report.prefix}\`` : '*not set*'),
-    field('Expected', `Presence \`${report.expectedPresence}\`\nDescription \`${truncate(report.desiredDescription, 40)}\``),
-  );
-  if (row) body.push({ row });
+  const textPanel = () => {
+    const body = [];
+    if (note) body.push(note);
+    body.push(
+      field('Trap', on ? '**ON** — messages in trap channels trigger a soft ban' : '**OFF** — trap channels are ignored'),
+      field('Presence', `${report.actualPresence} (${report.presenceMatches ? 'matches' : 'differs from expected'})`),
+      field('App description', report.description === null
+        ? 'Unavailable'
+        : `${truncate(report.description || '(empty)', 60)} (${report.descriptionMatches ? 'matches' : 'differs'})`),
+      field('Uptime', formatDuration(report.uptimeMs)),
+      field('Trap channels', `\`${report.banChannelCount}\``),
+      field('Whitelisted roles', `\`${report.whitelistCount}\``),
+      field('Trigger mode', `\`${report.triggerMode ?? 'all'}\``),
+      field('Log channel', report.logChannelId ? `<#${report.logChannelId}>` : '*not set*'),
+      field('Sticky panel', report.embedChannelId
+        ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' (needs a re-post)'}`
+        : '*not set*'),
+      field('Prefix', report.prefix ? `\`${report.prefix}\`` : '*not set*'),
+      field('Expected', `Presence \`${report.expectedPresence}\`\nDescription \`${truncate(report.desiredDescription, 40)}\``),
+    );
+    if (row) body.push({ row });
 
-  return basePanel({
-    badge: on ? 'success' : 'neutral',
-    eyebrow: hardState('Trap status'),
-    title: truncate(report.guildName, 80),
-    description: on
-      ? 'The trap is armed and watchful.'
-      : 'The trap is asleep. Trap channels do nothing and the sticky panel is not maintained.',
-    body,
+    return basePanel({
+      badge: on ? 'success' : 'neutral',
+      eyebrow: hardState('Trap status'),
+      title: truncate(report.guildName, 80),
+      description: on
+        ? 'The trap is armed and watchful.'
+        : 'The trap is asleep. Trap channels do nothing and the sticky panel is not maintained.',
+      body,
+    });
+  };
+
+  const rows = [];
+  if (note) rows.push({ label: 'Note', value: plainText(note) });
+  rows.push(
+    { label: 'Trap', value: on ? 'ON — messages in trap channels trigger a soft ban' : 'OFF — trap channels are ignored' },
+    { label: 'Presence', value: `${report.actualPresence} (${report.presenceMatches ? 'matches' : 'differs from expected'})` },
+    { label: 'App description', value: report.description === null
+      ? 'Unavailable'
+      : `${truncate(report.description || '(empty)', 60)} (${report.descriptionMatches ? 'matches' : 'differs'})` },
+    { label: 'Uptime', value: formatDuration(report.uptimeMs) },
+    { label: 'Trap channels', value: String(report.banChannelCount) },
+    { label: 'Whitelisted roles', value: String(report.whitelistCount) },
+    { label: 'Trigger mode', value: String(report.triggerMode ?? 'all') },
+    { label: 'Log channel', value: report.logChannelId ? `#${report.logChannelId}` : 'not set' },
+    { label: 'Sticky panel', value: report.embedChannelId
+      ? `#${report.embedChannelId}${report.embedMessageId ? '' : ' (needs a re-post)'}`
+      : 'not set' },
+    { label: 'Prefix', value: report.prefix || 'not set' },
+    { label: 'Expected', value: `Presence ${report.expectedPresence} · description ${truncate(report.desiredDescription, 40)}` },
+  );
+
+  return cardPanel({
+    card: {
+      eyebrow: 'Trap status',
+      title: truncate(report.guildName, 80),
+      subtitle: on
+        ? 'The trap is armed and watchful.'
+        : 'The trap is asleep. Trap channels do nothing and the sticky panel is not maintained.',
+      rows,
+      pills: [
+        on ? 'Trap ON' : 'Trap OFF',
+        `${report.banChannelCount} channel(s)`,
+        `${report.whitelistCount} role(s)`,
+        String(report.triggerMode ?? 'all'),
+      ],
+      mark: on ? 'success' : 'neutral',
+    },
+    actions: row ? [row] : [],
+    fallback: textPanel,
   });
 }
 
 function pingPanel(data) {
-  return basePanel({
+  const api = data.apiLatency === null || data.apiLatency === undefined ? 'n/a' : `${data.apiLatency} ms`;
+
+  const textPanel = () => basePanel({
     eyebrow: hardState('System'),
     title: 'Latency and load',
     body: [
-      field('Latency', `API \`${data.apiLatency === null ? 'n/a' : `${data.apiLatency} ms`}\` · WebSocket \`${data.wsLatency} ms\``),
+      field('Latency', `API \`${api}\` · WebSocket \`${data.wsLatency} ms\``),
       field('Memory', `RSS \`${formatBytes(data.rss)}\` · Heap \`${formatBytes(data.heapUsed)} / ${formatBytes(data.heapTotal)}\``),
       field('Load', `CPU \`${data.cpuPercent.toFixed(1)} %\` · Shards \`${data.shardCount}\` · Servers \`${data.guildCount}\``),
       field('Uptime', `Client ${formatDuration(data.clientUptime)} · Process ${formatDuration(data.processUptime)}`),
       field('Runtime', `Node.js \`${data.nodeVersion}\` · discord.js \`v${data.djsVersion}\` · \`${data.platform}\``),
     ],
+  });
+
+  return cardPanel({
+    card: {
+      eyebrow: 'System',
+      title: 'Ping',
+      subtitle: 'Latency and load',
+      rows: [
+        { label: 'API latency', value: api },
+        { label: 'WebSocket', value: `${data.wsLatency} ms` },
+        { label: 'Memory', value: `RSS ${formatBytes(data.rss)} · heap ${formatBytes(data.heapUsed)} / ${formatBytes(data.heapTotal)}` },
+        { label: 'Load', value: `CPU ${data.cpuPercent.toFixed(1)} % · ${data.guildCount} server(s) · ${data.shardCount} shard(s)` },
+        { label: 'Uptime', value: `Client ${formatDuration(data.clientUptime)} · process ${formatDuration(data.processUptime)}` },
+        { label: 'Runtime', value: `Node.js ${data.nodeVersion} · discord.js v${data.djsVersion}` },
+        { label: 'Host', value: String(data.platform) },
+      ],
+      pills: [
+        `API ${api}`,
+        `WebSocket ${data.wsLatency} ms`,
+        `CPU ${data.cpuPercent.toFixed(1)} %`,
+        `${data.guildCount} server(s)`,
+        `${data.shardCount} shard(s)`,
+      ],
+      mark: 'brand',
+    },
+    fallback: textPanel,
   });
 }
 
@@ -711,27 +906,53 @@ function setupPanel({ guildName, steps = [], report = null, permission = null })
 }
 
 function statsPanel(report) {
-  const body = [
-    field('All time', `\`${report.total}\``),
-    field('Today', `\`${report.today}\``),
-    field('Last 7 days', `\`${report.week}\``),
-  ];
+  const textPanel = () => {
+    const body = [
+      field('All time', `\`${report.total}\``),
+      field('Today', `\`${report.today}\``),
+      field('Last 7 days', `\`${report.week}\``),
+    ];
 
-  if (report.recent.length === 0) {
-    body.push(field('Last five', '*No catches recorded yet.*'));
-  } else {
-    body.push(field('Last five', report.recent.map((entry) => {
-      const time = discordTimestamp(Date.parse(entry.timestamp), 'R');
-      const channel = entry.channelId ? `<#${entry.channelId}>` : 'unknown channel';
-      return `• **${truncate(entry.username || entry.userId, 40)}** (\`${entry.userId}\`) — ${channel} — ${time}`;
-    }).join('\n')));
-  }
+    if (report.recent.length === 0) {
+      body.push(field('Last five', '*No catches recorded yet.*'));
+    } else {
+      body.push(field('Last five', report.recent.map((entry) => {
+        const time = discordTimestamp(Date.parse(entry.timestamp), 'R');
+        const channel = entry.channelId ? `<#${entry.channelId}>` : 'unknown channel';
+        return `• **${truncate(entry.username || entry.userId, 40)}** (\`${entry.userId}\`) — ${channel} — ${time}`;
+      }).join('\n')));
+    }
 
-  return basePanel({
-    eyebrow: hardState('Catch log'),
-    title: truncate(report.guildName, 80),
-    description: 'Counters use UTC days. `/resetstats` sets them back to zero.',
-    body,
+    return basePanel({
+      eyebrow: hardState('Catch log'),
+      title: truncate(report.guildName, 80),
+      description: 'Counters use UTC days. `/resetstats` sets them back to zero.',
+      body,
+    });
+  };
+
+  const recent = report.recent.length === 0
+    ? 'No catches recorded yet.'
+    : report.recent.map((entry) => {
+      const channel = entry.channelId ? `#${entry.channelId}` : 'unknown channel';
+      return `${truncate(entry.username || entry.userId, 40)} · ${channel} · ${plainAge(Date.parse(entry.timestamp))}`;
+    }).join('\n');
+
+  return cardPanel({
+    card: {
+      eyebrow: 'Catch log',
+      title: truncate(report.guildName, 80),
+      subtitle: 'Counters use UTC days. /resetstats sets them back to zero.',
+      rows: [
+        { label: 'All time', value: String(report.total) },
+        { label: 'Today', value: String(report.today) },
+        { label: 'Last 7 days', value: String(report.week) },
+        { label: 'Last five', value: recent },
+      ],
+      pills: [`${report.total} all time`, `${report.today} today`, `${report.week} this week`],
+      mark: report.today > 0 ? 'warning' : 'neutral',
+    },
+    fallback: textPanel,
   });
 }
 
@@ -882,23 +1103,53 @@ function serversPanel(client) {
   const { getGuild } = require('./config');
   const guilds = [...client.guilds.cache.values()];
 
-  const body = guilds.map((guild, index) => {
+  const textPanel = () => {
+    const body = guilds.map((guild, index) => {
+      const config = getGuild(guild.id);
+      return field(
+        `${index + 1}. ${truncate(guild.name, 60)}`,
+        [
+          `ID \`${guild.id}\` · ${guild.memberCount ?? '?'} members`,
+          `Trap ${config.enabled ? 'ON' : 'OFF'} · ${config.banChannels.length} trap channel(s)`,
+        ].join('\n'),
+      );
+    });
+
+    if (body.length === 0) body.push(field('Servers', '*The bot is not in any server.*'));
+
+    return basePanel({
+      eyebrow: hardState('Servers'),
+      title: `${guilds.length} connected`,
+      body,
+    });
+  };
+
+  // A card holds a short list. A long list stays as text so nothing is cut.
+  if (guilds.length > 8) return textPanel();
+
+  const rows = guilds.map((guild, index) => {
     const config = getGuild(guild.id);
-    return field(
-      `${index + 1}. ${truncate(guild.name, 60)}`,
-      [
-        `ID \`${guild.id}\` · ${guild.memberCount ?? '?'} members`,
-        `Trap ${config.enabled ? 'ON' : 'OFF'} · ${config.banChannels.length} trap channel(s)`,
-      ].join('\n'),
-    );
+    return {
+      label: `${index + 1}. ${truncate(guild.name, 40)}`,
+      value: `${guild.memberCount ?? '?'} members · trap ${config.enabled ? 'ON' : 'OFF'} · ${config.banChannels.length} channel(s)`,
+    };
   });
+  if (rows.length === 0) rows.push({ label: 'Servers', value: 'The bot is not in any server.' });
 
-  if (body.length === 0) body.push(field('Servers', '*The bot is not in any server.*'));
+  const armed = guilds.filter((guild) => getGuild(guild.id).enabled).length;
 
-  return basePanel({
-    eyebrow: hardState('Servers'),
-    title: `${guilds.length} connected`,
-    body,
+  return cardPanel({
+    card: {
+      eyebrow: 'Servers',
+      title: `${guilds.length} connected`,
+      subtitle: guilds.length === 0
+        ? 'Invite the bot to a server to start the trap.'
+        : 'Every server the bot is in, with its trap state.',
+      rows,
+      pills: [`${guilds.length} server(s)`, `${armed} armed`],
+      mark: guilds.length === 0 ? 'neutral' : 'info',
+    },
+    fallback: textPanel,
   });
 }
 
@@ -984,12 +1235,37 @@ function configExportPanel(filePath) {
 const BANNER_VARIANTS = ['brand', 'danger', 'trap'];
 const BADGE_VARIANTS = ['brand', 'success', 'warning', 'danger', 'info', 'neutral'];
 
+// One sample card for the art tour: the same card the ping panel sends.
+const CARD_PREVIEW = {
+  eyebrow: 'Preview',
+  title: 'Card',
+  subtitle: 'One rendered image holds the whole overview.',
+  rows: [
+    { label: 'Canvas', value: 'Rendered PNG on the server' },
+    { label: 'Font', value: 'Bundled Inter, no system font needed' },
+    { label: 'Fallback', value: 'The text panel, when canvas cannot load' },
+  ],
+  pills: ['Ping', 'Status', 'Stats'],
+  mark: 'info',
+};
+
 /**
  * One panel that shows a single canvas variant, so all art can be seen without
  * a real trap event.
  * @param {{ kind: 'banner'|'badge', variant: string }} options
  */
 function previewPanel({ kind, variant }) {
+  if (kind === 'card') {
+    return cardPanel({
+      card: CARD_PREVIEW,
+      fallback: () => basePanel({
+        eyebrow: hardState('Preview'),
+        title: 'Card',
+        description: 'Canvas or the bundled font is not available here, so no card image is attached.',
+      }),
+    });
+  }
+
   const banner = kind === 'banner' ? variant : null;
   const badge = kind === 'banner' ? 'brand' : variant;
 
@@ -1020,17 +1296,19 @@ function artPreviewPanels() {
     eyebrow: hardState('Preview'),
     title: 'Canvas art',
     description: artReady
-      ? 'Every banner and badge is sent below, one panel each. No trap event runs.'
+      ? 'Every card, banner and badge is sent below, one panel each. No trap event runs.'
       : 'Canvas is not available on this host. The panels below use the text-only fallback and attach no image.',
     body: [
+      field('Cards', `\`card\` — the overview image that the ping, status, stats, servers and permcheck panels send`),
       field('Banners', BANNER_VARIANTS.map((variant) => `\`${variant}\``).join(' · ')),
       field('Badges', BADGE_VARIANTS.map((variant) => `\`${variant}\``).join(' · ')),
-      field('Total', `\`${BANNER_VARIANTS.length + BADGE_VARIANTS.length}\` panels follow this one.`),
+      field('Total', `\`${BANNER_VARIANTS.length + BADGE_VARIANTS.length + 1}\` panels follow this one.`),
     ],
   });
 
   return [
     overview,
+    previewPanel({ kind: 'card', variant: 'card' }),
     ...BANNER_VARIANTS.map((variant) => previewPanel({ kind: 'banner', variant })),
     ...BADGE_VARIANTS.map((variant) => previewPanel({ kind: 'badge', variant })),
   ];
@@ -1056,6 +1334,7 @@ module.exports = {
   THREAT_LABEL,
   message,
   basePanel,
+  cardPanel,
   text,
   divider,
   field,
