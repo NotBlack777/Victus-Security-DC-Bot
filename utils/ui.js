@@ -59,6 +59,18 @@ const TEXT_BUDGET = 3900;
 const TOP_LEVEL_TYPES = new Set([1, 9, 10, 12, 13, 14, 17]);
 const ACTION_ROW_TYPES = new Set([2, 3, 5, 6, 7, 8]);
 
+// Discord's per-component limits, checked by validatePayload.
+const BUTTON_LABEL_LIMIT = 80;
+const CUSTOM_ID_LIMIT = 100;
+const SELECT_HINT_LIMIT = 150;
+const SELECT_OPTION_LIMIT = 25;
+const OPTION_LABEL_LIMIT = 100;
+const OPTION_DESCRIPTION_LIMIT = 100;
+
+// The interface is monochrome and text only.
+const COLOUR_KEYS = new Set(['color', 'colour', 'accent_color', 'accentColor', 'accent_colour']);
+const EMOJI = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B50}]/u;
+
 // The counter name used in the public trap panel.
 const THREAT_LABEL = 'Threats neutralized';
 
@@ -319,11 +331,64 @@ function validatePayload(payload) {
         if (displays < 1 || displays > 3) problems.push('a section needs 1 to 3 text displays');
       }
 
+      for (const key of Object.keys(component)) {
+        if (COLOUR_KEYS.has(key) && component[key] !== null && component[key] !== undefined) {
+          problems.push(`colour is not allowed (${key})`);
+        }
+      }
+
       for (const name of ['content', 'label', 'placeholder', 'description', 'title']) {
         if (typeof component[name] === 'string') {
           chars += component[name].length;
           if (component[name].length > TEXT_LIMIT) {
             problems.push(`${name} is longer than ${TEXT_LIMIT} characters`);
+          }
+          if (EMOJI.test(component[name])) problems.push(`emoji is not allowed in ${name}`);
+        }
+      }
+
+      if (component.type === 2) {
+        if (typeof component.label !== 'string' || component.label.length === 0) {
+          problems.push('a button needs a label');
+        } else if (component.label.length > BUTTON_LABEL_LIMIT) {
+          problems.push(`a button label is longer than ${BUTTON_LABEL_LIMIT} characters`);
+        }
+        if (typeof component.custom_id !== 'string' || component.custom_id.length === 0) {
+          problems.push('a button needs a custom_id');
+        } else if (component.custom_id.length > CUSTOM_ID_LIMIT) {
+          problems.push(`a custom_id is longer than ${CUSTOM_ID_LIMIT} characters`);
+        }
+      }
+
+      if (component.type === 3) {
+        if (typeof component.custom_id !== 'string' || component.custom_id.length === 0) {
+          problems.push('a select menu needs a custom_id');
+        } else if (component.custom_id.length > CUSTOM_ID_LIMIT) {
+          problems.push(`a custom_id is longer than ${CUSTOM_ID_LIMIT} characters`);
+        }
+        if (typeof component.placeholder === 'string' && component.placeholder.length > SELECT_HINT_LIMIT) {
+          problems.push(`a select placeholder is longer than ${SELECT_HINT_LIMIT} characters`);
+        }
+        const options = component.options ?? [];
+        if (!Array.isArray(options) || options.length === 0) {
+          problems.push('a select menu needs options');
+        } else if (options.length > SELECT_OPTION_LIMIT) {
+          problems.push(`a select menu holds more than ${SELECT_OPTION_LIMIT} options`);
+        }
+        for (const option of options) {
+          if (typeof option?.label !== 'string' || option.label.length === 0 || option.label.length > OPTION_LABEL_LIMIT) {
+            problems.push(`a select option label must be 1 to ${OPTION_LABEL_LIMIT} characters`);
+          }
+          if (typeof option?.value !== 'string' || option.value.length === 0 || option.value.length > CUSTOM_ID_LIMIT) {
+            problems.push(`a select option value must be 1 to ${CUSTOM_ID_LIMIT} characters`);
+          }
+          if (typeof option?.description === 'string') {
+            if (option.description.length > OPTION_DESCRIPTION_LIMIT) {
+              problems.push(`a select option description is longer than ${OPTION_DESCRIPTION_LIMIT} characters`);
+            }
+            if (EMOJI.test(option.description) || EMOJI.test(option.label ?? '')) {
+              problems.push('emoji is not allowed in a select option');
+            }
           }
         }
       }

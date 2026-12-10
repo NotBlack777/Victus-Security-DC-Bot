@@ -3,18 +3,17 @@
 /**
  * Canvas-rendered Victus Guard art, in one neutral palette.
  *
- * The bot draws its own headers and marks instead of shipping binary art:
- *   - a wide banner with the wordmark and the Victus "V" mark
+ * The art is drawn from vector geometry only. No font file and no system font
+ * is needed, so the wordmark and the state marks look identical on every host:
+ *   - a wide banner with the "VICTUS / SECURITY" wordmark and the V mark
  *   - a square mark with a quiet glyph for the panel state
  *
- * No colour is used apart from ink, paper and white, so the art matches the
- * monochrome Components V2 panels. Rendering is lazy and cached per variant.
+ * Only ink, paper and white are used. Rendering is lazy and cached per variant.
  * If @napi-rs/canvas cannot load (unsupported platform) every function returns
- * null and the UI falls back to text-only panels.
+ * null, so the UI falls back to text-only panels and never attaches a broken
+ * image.
  */
 
-const fs = require('node:fs');
-const path = require('node:path');
 const { HEX } = require('./theme');
 
 const BANNER_WIDTH = 1200;
@@ -22,9 +21,26 @@ const BANNER_HEIGHT = 240;
 const BADGE_SIZE = 256;
 const HAIRLINE = 2;
 
+/**
+ * A small stroke alphabet for the wordmark. Each glyph is a list of polylines
+ * inside a 1x1 box, with y pointing down, so it scales to any size.
+ */
+const GLYPHS = {
+  V: [[[0, 0], [0.5, 1], [1, 0]]],
+  I: [[[0.5, 0], [0.5, 1]]],
+  C: [[[1, 0.07], [0.86, 0], [0.14, 0], [0, 0.12], [0, 0.88], [0.14, 1], [0.86, 1], [1, 0.93]]],
+  T: [[[0, 0], [1, 0]], [[0.5, 0], [0.5, 1]]],
+  U: [[[0, 0], [0, 0.88], [0.14, 1], [0.86, 1], [1, 0.88], [1, 0]]],
+  S: [[[1, 0.08], [0.86, 0], [0.14, 0], [0, 0.12], [0, 0.38], [0.14, 0.5], [0.86, 0.5], [1, 0.62], [1, 0.88], [0.86, 1], [0.14, 1], [0, 0.92]]],
+  E: [[[1, 0], [0, 0], [0, 1], [1, 1]], [[0, 0.5], [0.78, 0.5]]],
+  R: [[[0, 1], [0, 0], [0.86, 0], [1, 0.12], [1, 0.38], [0.86, 0.5], [0, 0.5]], [[0.45, 0.5], [1, 1]]],
+  Y: [[[0, 0], [0.5, 0.5], [1, 0]], [[0.5, 0.5], [0.5, 1]]],
+};
+
+const LETTER_RATIO = 0.72;
+
 let canvasLib;
 let canvasUnavailable = false;
-let fontFamily;
 const cache = new Map();
 
 function getCanvas() {
@@ -39,38 +55,6 @@ function getCanvas() {
   return canvasLib;
 }
 
-/** Resolve a usable font family once: bundled asset first, then system fonts. */
-function resolveFont(lib) {
-  if (fontFamily !== undefined) return fontFamily;
-  const { GlobalFonts } = lib;
-  try {
-    const dir = path.join(__dirname, '..', 'assets', 'fonts');
-    if (fs.existsSync(dir)) {
-      for (const name of fs.readdirSync(dir)) {
-        if (!/\.(ttf|otf)$/i.test(name)) continue;
-        if (GlobalFonts.registerFromPath(path.join(dir, name), 'VictusBanner')) {
-          fontFamily = 'VictusBanner';
-          return fontFamily;
-        }
-      }
-    }
-  } catch {
-    // Fall through to system fonts.
-  }
-  for (const family of ['Bricolage Grotesque', 'Inter', 'Segoe UI', 'Arial', 'Helvetica', 'DejaVu Sans', 'Liberation Sans']) {
-    try {
-      if (GlobalFonts.has(family)) {
-        fontFamily = family;
-        return fontFamily;
-      }
-    } catch {
-      // Ignore and keep looking.
-    }
-  }
-  fontFamily = null;
-  return fontFamily;
-}
-
 function roundRect(ctx, x, y, w, h, radius) {
   const r = Math.max(0, Math.min(radius, w / 2, h / 2));
   ctx.beginPath();
@@ -80,6 +64,40 @@ function roundRect(ctx, x, y, w, h, radius) {
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+/** Draw one glyph of the stroke alphabet inside a w x h box. */
+function drawGlyphLetter(ctx, char, x, y, w, h, color, weight) {
+  const strokes = GLYPHS[char];
+  if (!strokes) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = weight;
+  ctx.lineJoin = 'miter';
+  ctx.lineCap = 'butt';
+  for (const stroke of strokes) {
+    ctx.beginPath();
+    ctx.moveTo(x + stroke[0][0] * w, y + stroke[0][1] * h);
+    for (let i = 1; i < stroke.length; i += 1) {
+      ctx.lineTo(x + stroke[i][0] * w, y + stroke[i][1] * h);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/**
+ * Draw a word with the stroke alphabet.
+ * @returns {number} the width of the drawn word in pixels
+ */
+function drawWord(ctx, word, x, y, height, tracking, color, weight) {
+  const letterWidth = height * LETTER_RATIO;
+  let cursor = x;
+  for (const char of word) {
+    drawGlyphLetter(ctx, char, cursor, y, letterWidth, height, color, weight);
+    cursor += letterWidth + tracking;
+  }
+  return cursor - tracking - x;
 }
 
 /** The Victus "V": two clean strokes, no fill. */
@@ -98,7 +116,7 @@ function drawV(ctx, cx, cy, size, lineWidth, color) {
 }
 
 /** Quiet state glyphs, drawn with the same weight as the V. */
-function drawGlyph(ctx, variant, size) {
+function drawStateGlyph(ctx, variant, size) {
   const center = BADGE_SIZE / 2;
   const half = size / 2;
   ctx.save();
@@ -165,25 +183,17 @@ function drawBannerCanvas() {
   roundRect(ctx, 1, 1, BANNER_WIDTH - 2, BANNER_HEIGHT - 2, 0);
   ctx.stroke();
 
-  const family = resolveFont(lib);
-  if (family) {
-    ctx.fillStyle = HEX.ink;
-    ctx.font = `bold 68px "${family}", sans-serif`;
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText('VICTUS', 72, 128);
+  // Wordmark, drawn as geometry so every host shows the same shape.
+  const wordWidth = drawWord(ctx, 'VICTUS', 72, 76, 62, 16, HEX.ink, 11);
 
-    ctx.fillStyle = HEX.muted;
-    ctx.font = `500 24px "${family}", sans-serif`;
-    ctx.fillText('S E C U R I T Y', 76, 172);
-  } else {
-    // No usable font: keep a confident composition without text.
-    roundRect(ctx, 72, 90, 300, 18, 9);
-    ctx.fillStyle = HEX.ink;
-    ctx.fill();
-    roundRect(ctx, 76, 136, 176, 12, 6);
-    ctx.fillStyle = HEX.muted;
-    ctx.fill();
-  }
+  ctx.strokeStyle = HEX.line;
+  ctx.lineWidth = HAIRLINE;
+  ctx.beginPath();
+  ctx.moveTo(72, 168);
+  ctx.lineTo(72 + Math.max(wordWidth, 120), 168);
+  ctx.stroke();
+
+  drawWord(ctx, 'SECURITY', 74, 186, 14, 10, HEX.muted, 4);
 
   // The mark on the right: an ink tile with the V cut out in paper.
   const tile = 128;
@@ -193,14 +203,6 @@ function drawBannerCanvas() {
   ctx.fillStyle = HEX.ink;
   ctx.fill();
   drawV(ctx, tileX + tile / 2, tileY + tile / 2 + 6, 62, 12, HEX.paper);
-
-  // One quiet rule under the wordmark.
-  ctx.strokeStyle = HEX.line;
-  ctx.lineWidth = HAIRLINE;
-  ctx.beginPath();
-  ctx.moveTo(72, 196);
-  ctx.lineTo(360, 196);
-  ctx.stroke();
 
   return canvas.toBuffer('image/png');
 }
@@ -216,7 +218,7 @@ function drawBadgeCanvas(variant) {
   ctx.fillStyle = HEX.ink;
   ctx.fill();
 
-  drawGlyph(ctx, variant, 120);
+  drawStateGlyph(ctx, variant, 120);
 
   return canvas.toBuffer('image/png');
 }
