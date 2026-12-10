@@ -1153,10 +1153,10 @@ async function main() {
       enabled: true,
       expectedPresence: 'ON',
       actualPresence: 'ON',
-      presenceIcon: '🟢',
+      presenceIcon: 'ON',
       presenceMatches: true,
-      description: '🟢 Status: ON',
-      desiredDescription: '🟢 Status: ON',
+      description: 'Status: ON',
+      desiredDescription: 'Status: ON',
       descriptionMatches: true,
       uptimeMs: 1000,
       banChannelCount: 1,
@@ -1231,10 +1231,10 @@ async function main() {
       enabled: true,
       expectedPresence: 'ON',
       actualPresence: 'ON',
-      presenceIcon: '🟢',
+      presenceIcon: 'ON',
       presenceMatches: true,
-      description: '🟢 Status: ON',
-      desiredDescription: '🟢 Status: ON',
+      description: 'Status: ON',
+      desiredDescription: 'Status: ON',
       descriptionMatches: true,
       uptimeMs: 1000,
       banChannelCount: 1,
@@ -1311,12 +1311,244 @@ async function main() {
     // The validator itself must reject a bad payload.
     assert.ok(ui.validatePayload({ components: [], flags: 0 }).length > 0, 'the validator must catch a bad payload');
     assert.ok(ui.validatePayload(ui.message(ui.errorPanel('x'), { ephemeral: true })).length === 0);
+    assert.ok(
+      ui.validatePayload({ flags: 0, components: [{ type: 10, content: 'x' }] })
+        .some((problem) => problem.includes('IsComponentsV2')),
+      'the validator must catch a missing V2 flag',
+    );
+    assert.ok(
+      ui.validatePayload({
+        flags: 32768,
+        components: [
+          { type: 17, accent_color: 0xff0000, components: [{ type: 10, content: 'Colour' }] },
+          { type: 10, content: 'Emoji \u{1F600}' },
+        ],
+      }).some((problem) => problem.includes('colour')),
+      'the validator must catch an accent colour',
+    );
+    assert.ok(
+      ui.validatePayload({ flags: 32768, components: [{ type: 10, content: 'Emoji \u{1F600}' }] })
+        .some((problem) => problem.includes('emoji')),
+      'the validator must catch emoji',
+    );
+    assert.ok(
+      ui.validatePayload({
+        flags: 32768,
+        components: [{
+          type: 17,
+          components: [{
+            type: 1,
+            components: [{ type: 2, style: 2, label: 'x'.repeat(81), custom_id: 'a' }],
+          }],
+        }],
+      }).some((problem) => problem.includes('80')),
+      'the validator must catch an over-long button label',
+    );
+  });
+
+  await check('every exported panel builder is audited and never throws', () => {
+    const row = ui.buttonRow([ui.button({ customId: 'audit:yes', label: 'Yes' })]);
+    const permissionReport = {
+      guildId: guild.id,
+      guildName: 'Test Guild',
+      ok: false,
+      admin: false,
+      botTopRole: 'Bot',
+      deep: true,
+      issues: ['Missing Ban Members.'],
+      warnings: ['Role hierarchy warning.'],
+    };
+    const statusReport = {
+      guildName: 'Test Guild',
+      enabled: false,
+      expectedPresence: 'OFF',
+      actualPresence: 'OFF',
+      presenceMatches: true,
+      description: 'Status: OFF',
+      desiredDescription: 'Status: OFF',
+      descriptionMatches: true,
+      uptimeMs: 1000,
+      banChannelCount: 0,
+      whitelistCount: 0,
+      logChannelId: null,
+      embedChannelId: null,
+      embedMessageId: null,
+      triggerMode: 'all',
+      prefix: null,
+    };
+    const builders = {
+      basePanel: () => ui.basePanel({ title: 'Base', description: 'Panel.' }),
+      successPanel: () => ui.successPanel('Done.'),
+      errorPanel: () => ui.errorPanel('Failed.'),
+      warningPanel: () => ui.warningPanel('Careful.'),
+      infoPanel: () => ui.infoPanel('Info', 'Details.', [{ label: 'One', value: 'Two' }]),
+      notePanel: () => ui.notePanel('Note.'),
+      confirmPanel: () => ui.confirmPanel('Confirm?', 'Choose.', row, true),
+      cancelledPanel: () => ui.cancelledPanel(),
+      expiredPanel: () => ui.expiredPanel(),
+      noPermissionPanel: () => ui.noPermissionPanel(),
+      startupPanel: () => ui.startupPanel(['First warning.', 'Second warning.']),
+      trapPanel: () => ui.trapPanel(fakeClient, 7),
+      removalDmPanel: () => ui.removalDmPanel({ name: 'Test Guild' }, null),
+      alertPanel: () => ui.alertPanel('Unban failed', 'Details.'),
+      permissionPanel: () => ui.permissionPanel(permissionReport),
+      statusPanel: () => ui.statusPanel(statusReport, row),
+      pingPanel: () => ui.pingPanel({
+        apiLatency: 12, wsLatency: 30, rss: 100000000, heapUsed: 50000000, heapTotal: 80000000,
+        cpuPercent: 1.5, clientUptime: 10000, processUptime: 20000, nodeVersion: process.version,
+        djsVersion: '14.0.0', guildCount: 1, platform: 'linux/x64', shardCount: 1,
+      }),
+      setupPanel: () => ui.setupPanel({
+        guildName: 'Test Guild',
+        steps: [{ label: 'Trap channel', state: 'ok', detail: `Set <#${channelId}>.` }],
+        report: statusReport,
+        permission: permissionReport,
+      }),
+      statsPanel: () => ui.statsPanel({ guildName: 'Test Guild', total: 2, today: 1, week: 2, recent: [] }),
+      helpPanel: () => ui.helpPanel(fakeClient),
+      helpMenuPanel: () => ui.helpMenuPanel(fakeClient),
+      helpCommandPanel: () => ui.helpCommandPanel(fakeClient, 'setup'),
+      serversPanel: () => ui.serversPanel(fakeClient),
+      trapLogPanel: () => ui.trapLogPanel({
+        guild: { name: 'Test Guild' },
+        author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
+        member: { joinedTimestamp: Date.now() },
+        snapshot: { messageId: '2', content: 'spam', attachments: [], channelId },
+        banned: true,
+        unbanned: true,
+        dmDelivered: false,
+      }),
+      peoplePanel: () => ui.peoplePanel({ title: 'Owners', people: [], empty: 'None.' }),
+      configExportPanel: () => ui.configExportPanel(path.join(ROOT, 'package.json')),
+      resultPanel: () => ui.resultPanel({ ok: true, message: 'Done.' }),
+    };
+
+    const exported = Object.keys(ui)
+      .filter((key) => key.endsWith('Panel') && typeof ui[key] === 'function')
+      .sort();
+    assert.deepStrictEqual(
+      exported,
+      Object.keys(builders).sort(),
+      'every exported panel builder must be audited in scripts/check.js',
+    );
+
+    for (const [name, build] of Object.entries(builders)) {
+      let panel;
+      assert.doesNotThrow(() => { panel = build(); }, `${name} threw instead of building a panel`);
+      assert.ok(panel && Array.isArray(panel.components) && panel.components.length > 0, `${name} built no components`);
+      assertV2(ui.message(panel), name);
+      assertV2(ui.message(panel, { ephemeral: true }), `${name} (ephemeral)`);
+    }
+  });
+
+  await check('the sticky edit path builds a valid trap panel', async () => {
+    const sticky = require('../utils/sticky');
+    const guildConfig = config.getGuild(guild.id);
+    guildConfig.enabled = true;
+    guildConfig.embedChannelId = channelId;
+    guildConfig.embedMessageId = '777777777777777777';
+    config.touch(guildConfig);
+
+    let edited = null;
+    const panelMessage = {
+      id: '777777777777777777',
+      edit: async (payload) => { edited = payload; return {}; },
+      delete: async () => {},
+    };
+    const editChannel = {
+      id: channelId,
+      type: ChannelType.GuildText,
+      isTextBased: () => true,
+      messages: { fetch: async () => panelMessage },
+      send: async () => ({ id: '888888888888888888' }),
+    };
+    const editGuild = {
+      id: guild.id,
+      name: guild.name,
+      channels: { cache: new Map([[channelId, editChannel]]), fetch: async () => editChannel },
+    };
+
+    try {
+      await sticky.refreshSticky(fakeClient, editGuild, { force: true });
+      assert.ok(edited, 'the sticky panel was not edited');
+      assertV2(edited, 'sticky trap edit');
+      assert.ok(textOf(edited).includes('Threats neutralized'), 'the sticky panel must show the live counter');
+      assert.ok(textOf(edited).includes('Victus Security'), 'the sticky panel must keep its footer');
+    } finally {
+      guildConfig.enabled = false;
+      guildConfig.embedChannelId = null;
+      guildConfig.embedMessageId = null;
+      config.touch(guildConfig);
+    }
+  });
+
+  await check('the banner draws its wordmark without any font', async () => {
+    const { renderBanner } = require('../utils/banner');
+    const banner = renderBanner('brand');
+
+    const source = fs.readFileSync(path.join(ROOT, 'utils/banner.js'), 'utf8');
+    for (const marker of ['GlobalFonts', 'resolveFont', 'font =']) {
+      assert.ok(!source.includes(marker), `the banner must not depend on a font (${marker})`);
+    }
+
+    let lib = null;
+    try {
+      lib = require('@napi-rs/canvas');
+    } catch {
+      lib = null;
+    }
+    if (!lib) {
+      assert.strictEqual(banner, null, 'without canvas the banner must be null, never a broken image');
+      return;
+    }
+
+    assert.ok(banner, 'the banner must render when canvas is available');
+    assert.strictEqual(banner.name, 'victus-banner-brand.png');
+    assert.ok(isPng(banner.buffer), 'banner is not a PNG');
+
+    // The wordmark sits in the upper left. Count ink there to prove it is drawn.
+    const image = await lib.loadImage(banner.buffer);
+    const canvas = lib.createCanvas(image.width, image.height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    const { data } = ctx.getImageData(60, 60, 380, 120);
+    let ink = 0;
+    for (let i = 0; i < data.length; i += 4) if (data[i] < 80) ink += 1;
+    assert.ok(ink > 800, `the wordmark is missing (${ink} ink pixels)`);
+  });
+
+  await check('canvas art degrades to no attachment', () => {
+    const Module = require('node:module');
+    const bannerPath = require.resolve('../utils/banner');
+    const originalLoad = Module._load;
+    delete require.cache[bannerPath];
+    Module._load = function patchedLoad(request, ...rest) {
+      if (request === '@napi-rs/canvas') throw new Error('blocked for the check');
+      return originalLoad.call(this, request, ...rest);
+    };
+    let blocked;
+    let banner;
+    let badge;
+    try {
+      blocked = require(bannerPath);
+      // Rendering is lazy, so it must run while canvas is still blocked.
+      banner = blocked.renderBanner('brand');
+      badge = blocked.renderBadge('success');
+    } finally {
+      Module._load = originalLoad;
+      delete require.cache[bannerPath];
+      require('../utils/banner');
+    }
+
+    assert.strictEqual(banner, null, 'a missing canvas must give no banner');
+    assert.strictEqual(badge, null, 'a missing canvas must give no badge');
   });
 
   await check('the interface has no accent colours and no emoji', () => {
     const roots = ['commands', 'events', 'utils'];
     const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B50}]/u;
-    const markers = ['setAccentColor', 'accentColor', 'accent_color', 'COLORS['];
+    // Catch real accent usage, not the validator's own list of forbidden keys.
+    const accentUse = /\b(setAccentColor|accent_?colou?r\s*:)/;
     const walk = (target) => {
       const full = path.join(ROOT, target);
       if (fs.statSync(full).isDirectory()) {
@@ -1325,9 +1557,8 @@ async function main() {
       }
       if (!full.endsWith('.js')) return;
       const source = fs.readFileSync(full, 'utf8');
-      for (const marker of markers) {
-        assert.ok(!source.includes(marker), `${target} still sets an accent colour (${marker})`);
-      }
+      assert.ok(!accentUse.test(source), `${target} still sets an accent colour`);
+      assert.ok(!source.includes('COLORS['), `${target} still uses the old colour tokens`);
       assert.ok(!emoji.test(source), `${target} still contains emoji in user-facing text`);
     };
     for (const root of roots) walk(root);
