@@ -34,9 +34,11 @@ const { runTrap, queueTrapMessage, messageMatchesTrigger } = require('../utils/t
 const { handleDirectMessage } = require('../utils/dmCommands');
 const { handlePrefixMessage } = require('../utils/prefixCommands');
 const interactionEvent = require('../events/interactionCreate');
-const { ChannelType } = require('discord.js');
+const { ChannelType, Routes } = require('discord.js');
+const { registerCommands } = require('../utils/register');
 
 const CONFIG_FILES = [config.CONFIG_PATH, config.BACKUP_PATH];
+const REGISTER_STATE = path.join(ROOT, 'registration.check.json');
 
 /** Flatten the readable text from a Components V2 panel for assertions. */
 function textOf(panel) {
@@ -98,7 +100,7 @@ function restoreConfigFiles() {
 }
 
 function removeConfigFiles() {
-  for (const file of CONFIG_FILES) {
+  for (const file of [...CONFIG_FILES, REGISTER_STATE]) {
     if (fs.existsSync(file)) fs.unlinkSync(file);
   }
 }
@@ -240,6 +242,151 @@ async function main() {
     assert.ok(fs.existsSync(config.BACKUP_PATH), 'backup missing after second save');
     const parsed = JSON.parse(fs.readFileSync(config.CONFIG_PATH, 'utf8'));
     assert.ok(parsed.guilds['111111111111111111']);
+  });
+
+  /* ---------------------------------------------------------------- */
+  /* Command registration                                              */
+  /* ---------------------------------------------------------------- */
+
+  const REGISTER_GUILD = '111111111111111111';
+  const OTHER_GUILD = '222222222222222222';
+  const APPLICATION_ID = '999999999999999999';
+  const guildRoute = Routes.applicationGuildCommands(APPLICATION_ID, REGISTER_GUILD);
+  const otherGuildRoute = Routes.applicationGuildCommands(APPLICATION_ID, OTHER_GUILD);
+  const globalRoute = Routes.applicationCommands(APPLICATION_ID);
+  const registerEnv = { GUILD_ID: REGISTER_GUILD };
+
+  function registerClient(rest, extraCommands = []) {
+    const map = new Map(commands);
+    for (const command of extraCommands) map.set(command.data.name, command);
+    return {
+      user: { id: APPLICATION_ID },
+      commands: map,
+      rest,
+      guilds: {
+        cache: new Map([
+          [REGISTER_GUILD, { id: REGISTER_GUILD }],
+          [OTHER_GUILD, { id: OTHER_GUILD }],
+        ]),
+      },
+    };
+  }
+
+  function recordingRest() {
+    const calls = [];
+    return {
+      calls,
+      async get(route) {
+        calls.push({ method: 'GET', route });
+        return [];
+      },
+      async put(route, payload) {
+        calls.push({ method: 'PUT', route, body: payload?.body });
+        return [];
+      },
+    };
+  }
+
+  await check('command registration sends one bulk PUT and clears scopes in parallel', async () => {
+    if (fs.existsSync(REGISTER_STATE)) fs.unlinkSync(REGISTER_STATE);
+
+    const calls = [];
+    let inFlight = 0;
+    let peak = 0;
+    let getCount = 0;
+    let release = () => {};
+    const gate = new Promise((resolve) => { release = resolve; });
+    const rest = {
+      async get(route) {
+        calls.push({ method: 'GET', route });
+        getCount += 1;
+        inFlight += 1;
+        peak = Math.max(peak, inFlight);
+        if (getCount >= 2) release();
+        await gate;
+        inFlight -= 1;
+        return [];
+      },
+      async put(route, payload) {
+        calls.push({ method: 'PUT', route, body: payload?.body });
+        return [];
+      },
+    };
+
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('duplicate scopes are cleared one by one, not in parallel')), 2000);
+    });
+    const summary = await Promise.race([
+      registerCommands(registerClient(rest), { statePath: REGISTER_STATE, env: registerEnv, force: true }),
+      timeout,
+    ]);
+    clearTimeout(timer);
+
+    const puts = calls.filter((call) => call.method === 'PUT');
+    assert.strictEqual(puts.length, 1, 'the command set must be sent in one bulk PUT');
+    assert.strictEqual(puts[0].route, guildRoute);
+    assert.strictEqual(puts[0].body.length, commands.size);
+    assert.strictEqual(peak, 2, 'both duplicate scopes must be read at the same time');
+    const gets = calls.filter((call) => call.method === 'GET').map((call) => call.route).sort();
+    assert.deepStrictEqual(gets, [globalRoute, otherGuildRoute].sort());
+    assert.strictEqual(summary.skipped, false);
+    assert.strictEqual(summary.requests, 3);
+    assert.ok(summary.elapsedMs >= 0 && summary.sinceBootMs >= summary.elapsedMs - 1000);
+    assert.ok(fs.existsSync(REGISTER_STATE), 'the registration state file must be saved');
+  });
+
+  await check('an unchanged boot sends no Discord request', async () => {
+    const rest = recordingRest();
+    const summary = await registerCommands(registerClient(rest), { statePath: REGISTER_STATE, env: registerEnv, force: false });
+    assert.deepStrictEqual(rest.calls, []);
+    assert.strictEqual(summary.skipped, true);
+    assert.strictEqual(summary.requests, 0);
+  });
+
+  await check('FORCE_REGISTER ignores the saved state', async () => {
+    const rest = recordingRest();
+    const summary = await registerCommands(registerClient(rest), {
+      statePath: REGISTER_STATE,
+      env: { ...registerEnv, FORCE_REGISTER: 'true' },
+    });
+    assert.strictEqual(summary.skipped, false);
+    const puts = rest.calls.filter((call) => call.method === 'PUT');
+    assert.strictEqual(puts.length, 1);
+    assert.strictEqual(puts[0].route, guildRoute);
+    assert.strictEqual(rest.calls.filter((call) => call.method === 'GET').length, 2);
+    assert.strictEqual(summary.requests, 3);
+  });
+
+  await check('a changed command set registers again and skips clean scopes', async () => {
+    const probe = {
+      data: {
+        name: 'zz-probe',
+        toJSON: () => ({ name: 'zz-probe', description: 'probe', type: 1, options: [] }),
+      },
+    };
+    const rest = recordingRest();
+    const summary = await registerCommands(registerClient(rest, [probe]), {
+      statePath: REGISTER_STATE,
+      env: { ...registerEnv, FORCE_REGISTER: '' },
+    });
+    assert.strictEqual(summary.skipped, false);
+    const puts = rest.calls.filter((call) => call.method === 'PUT');
+    assert.strictEqual(puts.length, 1);
+    assert.ok(puts[0].body.some((command) => command.name === 'zz-probe'));
+    assert.strictEqual(rest.calls.filter((call) => call.method === 'GET').length, 0, 'scopes already recorded as clean must not be read again');
+  });
+
+  await check('global registration clears every guild copy', async () => {
+    if (fs.existsSync(REGISTER_STATE)) fs.unlinkSync(REGISTER_STATE);
+    const rest = recordingRest();
+    const summary = await registerCommands(registerClient(rest), { statePath: REGISTER_STATE, env: {}, force: true });
+    assert.strictEqual(summary.scope, 'global');
+    assert.strictEqual(rest.calls.filter((call) => call.method === 'PUT')[0].route, globalRoute);
+    const gets = rest.calls.filter((call) => call.method === 'GET').map((call) => call.route).sort();
+    assert.deepStrictEqual(gets, [guildRoute, otherGuildRoute].sort());
+    assert.strictEqual(summary.requests, 3);
+    if (fs.existsSync(REGISTER_STATE)) fs.unlinkSync(REGISTER_STATE);
   });
 
   /* ---------------------------------------------------------------- */

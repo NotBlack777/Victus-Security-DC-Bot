@@ -113,6 +113,7 @@ Edit `.env`:
 | `SUPER_OWNER_ID` |    yes   | Your Discord user ID — full access, cannot be removed, receives warnings |
 | `GUILD_ID`       |    no    | Register slash commands instantly in this guild (otherwise global)      |
 | `INVITE_URL`     |    no    | Invite link included in the soft-ban DM so users can rejoin             |
+| `FORCE_REGISTER` |    no    | `true` sends every command to Discord again; `registration.json` normally makes a later start send nothing |
 
 Start the bot:
 
@@ -121,6 +122,15 @@ node index.js
 ```
 
 On first start `config.json` is created with the trap **OFF**.
+
+### Slash command registration
+
+- With `GUILD_ID` set, commands appear in seconds. Global commands (no `GUILD_ID`) can take up to an hour. No bot code can change that.
+- All commands go to Discord in **one** bulk request. The bot never sends one request per command.
+- A hash of the command set, the scope and the cleared scopes are saved in `registration.json`. If nothing changed, the next start sends **no** Discord request.
+- Duplicate scopes (global, other guilds) are cleared in one parallel round.
+- Set `FORCE_REGISTER=true` once if a command is missing or was deleted by hand in the Discord UI, then remove it.
+- The log shows the cost: `[commands] Registration skipped in 1 ms (900 ms after boot) with 0 Discord request(s).`
 
 ---
 
@@ -331,7 +341,7 @@ Warnings are sent **only** to the Super Owner by DM — never to a server channe
 - `SIGINT` / `SIGTERM` save the config and close the gateway connection before exit, so pm2 or systemd restarts lose nothing.
 - Log lines carry an ISO timestamp, a level and a tag (`2026-12-09T10:00:00.000Z INFO  [trap] …`). Set `LOG_LEVEL=debug` for more detail. Bot tokens are redacted if an error ever contains one.
 
-Both `config.json` and `config.backup.json` are ignored by Git; `.env` is ignored as well. Use `!config export` to download a copy from Discord.
+`config.json`, `config.backup.json` and `registration.json` are ignored by Git; `.env` is ignored as well. Use `!config export` to download a copy from Discord.
 
 ---
 
@@ -355,6 +365,7 @@ The bot needs no inbound ports and opens no web server.
 | ------- | --- |
 | Slash commands do not appear | Set `GUILD_ID` for instant registration; without it global commands can take up to an hour. Re-invite with the `applications.commands` scope. |
 | A command appears twice | Startup registers commands in one scope and clears the other. Restart the bot once and refresh Discord (Ctrl+R). |
+| A command is missing after a change | `registration.json` still holds the old hash. Set `FORCE_REGISTER=true`, restart once, then remove it. |
 | Prefix command does nothing | Check `/prefix view`. The prefix must match exactly and the author needs a permission tier. |
 | "Missing Access" / commands do nothing | The bot needs Administrator, or the individual permissions listed above, in the trap channels. Run `/permcheck`. |
 | Trap does not ban anyone | The trap must be **ON** (`/toggle on`), the channel must be a ban channel, and the author must not have a whitelisted role. Check the log channel for "skipped" entries. |
@@ -389,7 +400,7 @@ utils/
   sticky.js              sticky trap embed maintenance
   trap.js                soft ban pipeline, queue, logging
   queue.js               serial task queue with delay
-  register.js            slash command registration
+  register.js            slash command registration (one bulk request, saved hash, parallel clears)
   resolve.js             snowflake validation and entity resolution
   tiers.js               permission tier resolution
   notify.js              Super Owner DM with console fallback
