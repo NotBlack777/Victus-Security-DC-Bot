@@ -13,7 +13,7 @@ module.exports = {
   required: () => 'view',
 
   async execute(interaction, { client }) {
-    await interaction.reply(ui.message(ui.notePanel('🏓 Pinging…'), { ephemeral: true }));
+    await interaction.reply(ui.message(ui.notePanel('Measuring latency…'), { ephemeral: true }));
 
     const apiLatency = Date.now() - interaction.createdTimestamp;
     const data = await collectPingData(client, { apiLatency });

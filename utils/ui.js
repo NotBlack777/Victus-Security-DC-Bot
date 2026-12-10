@@ -1,11 +1,17 @@
 'use strict';
 
 /**
- * Victus Components V2 layout library.
+ * Victus Guard interface library.
  *
  * Every user-facing message the bot sends is built here with the Discord
  * Components V2 builders: containers, sections, text displays, separators,
- * media galleries, thumbnails and file components. Nothing uses embeds.
+ * thumbnails, media galleries and file components. Nothing uses embeds.
+ *
+ * Design rules:
+ *   - Monochrome. Containers carry no accent colour at all.
+ *   - Hierarchy comes from headings, small muted labels, spacing and separators.
+ *   - No emoji. State is written as a word, graphics come from the canvas art.
+ *   - Short copy and one footer line: "Victus Security".
  *
  * Panels are plain objects of the shape `{ components, files, plain }`:
  *   - `components` are the top-level builders for the message
@@ -35,7 +41,6 @@ const {
   AttachmentBuilder,
 } = require('discord.js');
 
-const { COLORS } = require('./theme');
 const { buildCatalog } = require('./help');
 const { renderBanner, renderBadge } = require('./banner');
 const { truncate, discordTimestamp, formatDuration, formatBytes } = require('./format');
@@ -54,12 +59,8 @@ const TEXT_BUDGET = 3900;
 const TOP_LEVEL_TYPES = new Set([1, 9, 10, 12, 13, 14, 17]);
 const ACTION_ROW_TYPES = new Set([2, 3, 5, 6, 7, 8]);
 
-const TRIGGER_RULES = {
-  all: 'Any message sent in this channel',
-  links: 'Any message with a link',
-  media: 'Any message with an image',
-  links_media: 'Any message with a link or an image',
-};
+// The counter name used in the public trap panel.
+const THREAT_LABEL = 'Threats neutralized';
 
 /* -------------------------------------------------------------------------- */
 /* Primitives                                                                  */
@@ -70,6 +71,9 @@ const text = (content) => new TextDisplayBuilder().setContent(content);
 const divider = (large = false) => new SeparatorBuilder()
   .setSpacing(large ? SeparatorSpacingSize.Large : SeparatorSpacingSize.Small)
   .setDivider(true);
+
+/** A small muted label above a value: the only "colour" in the design. */
+const field = (label, value) => ({ label, value });
 
 function bannerAsset(variant) {
   const image = renderBanner(variant);
@@ -88,29 +92,32 @@ function badgeAsset(variant) {
 /* -------------------------------------------------------------------------- */
 
 /**
+ * One neutral container: banner, heading with a mark, description, fields,
+ * button rows and the footer.
+ *
  * @param {object} options
- * @param {string} [options.accent='brand'] status key from theme COLORS
- * @param {string} [options.banner] banner variant key
- * @param {string} [options.badge] badge variant key (used as the section thumbnail)
- * @param {string} [options.thumbnailUrl] explicit thumbnail URL (overrides badge)
+ * @param {string|null} [options.banner] banner art variant
+ * @param {string|null} [options.badge] mark variant, used as the thumbnail
+ * @param {string|null} [options.thumbnailUrl] explicit thumbnail (overrides badge)
+ * @param {string|null} [options.eyebrow] small line above the title
  * @param {number} [options.titleLevel=2] markdown heading level for the title
- * @param {string} [options.title]
- * @param {string} [options.description]
+ * @param {string|null} [options.title]
+ * @param {string|null} [options.description]
  * @param {Array<string|{label:string,value:string}|{row:import('discord.js').ActionRowBuilder}>} [options.body]
  * @param {string|null} [options.footer]
  */
 function basePanel({
-  accent = 'brand',
   banner = null,
   badge = null,
   thumbnailUrl = null,
+  eyebrow = null,
   titleLevel = 2,
   title = null,
   description = null,
   body = [],
   footer = FOOTER,
 } = {}) {
-  const container = new ContainerBuilder().setAccentColor(COLORS[accent] ?? COLORS.brand);
+  const container = new ContainerBuilder();
   const files = [];
   const plain = [];
 
@@ -129,7 +136,7 @@ function basePanel({
     if (asset) {
       container.addMediaGalleryComponents(
         new MediaGalleryBuilder().addItems(
-          new MediaGalleryItemBuilder().setURL(asset.url).setDescription('Victus Security'),
+          new MediaGalleryItemBuilder().setURL(asset.url).setDescription(FOOTER),
         ),
       );
       files.push(asset.file);
@@ -145,49 +152,80 @@ function basePanel({
     }
   }
 
-  if (title) {
-    const heading = spend(`${'#'.repeat(Math.max(1, Math.min(3, titleLevel)))} ${title}`, 250);
+  const headingLines = [];
+  if (eyebrow) headingLines.push(`-# ${eyebrow}`);
+  if (title) headingLines.push(`${'#'.repeat(Math.max(1, Math.min(3, titleLevel)))} ${title}`);
+
+  if (headingLines.length > 0) {
+    const heading = spend(headingLines.join('\n'), 460);
     if (heading) {
       if (thumbUrl) {
         container.addSectionComponents(
           new SectionBuilder()
             .addTextDisplayComponents(text(heading))
-            .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl).setDescription('Victus Security')),
+            .setThumbnailAccessory(new ThumbnailBuilder().setURL(thumbUrl).setDescription(FOOTER)),
         );
       } else {
         container.addTextDisplayComponents(text(heading));
       }
     }
-    plain.push(title);
+    if (title) plain.push(title);
   }
 
   if (description) {
     const copy = spend(description, 3500);
     if (copy) {
-      if (title) container.addSeparatorComponents(divider());
+      if (headingLines.length > 0) container.addSeparatorComponents(divider());
       container.addTextDisplayComponents(text(copy));
     }
     plain.push(description);
   }
 
-  const hasBodyContent = body.some((item) => item && (typeof item === 'string' || item.label !== undefined));
-  if (hasBodyContent && (title || description)) container.addSeparatorComponents(divider());
+  // Fields are grouped into one text display so the panel stays compact, with
+  // one blank line between entries for a calm rhythm.
+  let pending = [];
+  let bodyDividerAdded = false;
+  let wroteSomething = headingLines.length > 0 || Boolean(description);
+
+  // One hairline between the introduction and the first block of details.
+  const openBody = () => {
+    if (wroteSomething && !bodyDividerAdded) {
+      container.addSeparatorComponents(divider());
+      bodyDividerAdded = true;
+    }
+  };
+
+  const flushFields = () => {
+    if (pending.length === 0) return;
+    const content = spend(pending.join('\n\n'), 3500);
+    if (content) {
+      openBody();
+      container.addTextDisplayComponents(text(content));
+    }
+    pending = [];
+    wroteSomething = true;
+  };
 
   for (const item of body) {
     if (!item) continue;
     if (typeof item === 'string') {
-      const chunk = spend(item, 3500);
-      if (chunk) container.addTextDisplayComponents(text(chunk));
+      pending.push(item);
       plain.push(item);
-    } else if (item.row) {
-      if (title || description || hasBodyContent) container.addSeparatorComponents(divider());
+      continue;
+    }
+    if (item.row) {
+      flushFields();
+      openBody();
       container.addActionRowComponents(item.row);
-    } else if (item.label !== undefined) {
-      const chunk = spend(`**${item.label}**\n${item.value}`, 3500);
-      if (chunk) container.addTextDisplayComponents(text(chunk));
+      wroteSomething = true;
+      continue;
+    }
+    if (item.label !== undefined) {
+      pending.push(`-# ${item.label}\n${item.value}`);
       plain.push(`${item.label}: ${item.value}`);
     }
   }
+  flushFields();
 
   if (footer !== null) {
     const mark = spend(`-# ${footer}`, 200);
@@ -281,11 +319,11 @@ function validatePayload(payload) {
         if (displays < 1 || displays > 3) problems.push('a section needs 1 to 3 text displays');
       }
 
-      for (const field of ['content', 'label', 'placeholder', 'description', 'title']) {
-        if (typeof component[field] === 'string') {
-          chars += component[field].length;
-          if (component[field].length > TEXT_LIMIT) {
-            problems.push(`${field} is longer than ${TEXT_LIMIT} characters`);
+      for (const name of ['content', 'label', 'placeholder', 'description', 'title']) {
+        if (typeof component[name] === 'string') {
+          chars += component[name].length;
+          if (component[name].length > TEXT_LIMIT) {
+            problems.push(`${name} is longer than ${TEXT_LIMIT} characters`);
           }
         }
       }
@@ -305,23 +343,23 @@ function validatePayload(payload) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* Result panels (section header + badge)                                      */
+/* Result panels                                                               */
 /* -------------------------------------------------------------------------- */
 
-function successPanel(description, title = 'Success') {
-  return basePanel({ accent: 'success', badge: 'success', title, description });
+function successPanel(description, title = 'Done') {
+  return basePanel({ badge: 'success', title, description });
 }
 
-function errorPanel(description, title = 'Error') {
-  return basePanel({ accent: 'danger', badge: 'danger', title, description });
+function errorPanel(description, title = 'That did not work') {
+  return basePanel({ badge: 'danger', title, description });
 }
 
-function warningPanel(description, title = 'Warning') {
-  return basePanel({ accent: 'warning', badge: 'warning', title, description });
+function warningPanel(description, title = 'Heads up') {
+  return basePanel({ badge: 'warning', title, description });
 }
 
 function infoPanel(title, description, body = []) {
-  return basePanel({ accent: 'info', badge: 'info', title, description, body });
+  return basePanel({ badge: 'info', title, description, body });
 }
 
 /**
@@ -335,214 +373,223 @@ function resultPanel(result) {
     : errorPanel(result?.message ?? 'The action failed.');
 }
 
-/** A compact text-only panel with no banner, badge or footer. */
-function notePanel(content, variant = 'neutral') {
-  return basePanel({ accent: variant, title: null, description: content, footer: null });
+/** A compact text-only panel with no banner, mark or footer. */
+function notePanel(content) {
+  return basePanel({ title: null, description: content, footer: null });
 }
 
 function confirmPanel(title, description, row, danger = false) {
   return basePanel({
-    accent: danger ? 'danger' : 'warning',
     badge: danger ? 'danger' : 'warning',
+    eyebrow: hardState('Please confirm'),
     title,
     description,
     body: row ? [{ row }] : [],
   });
 }
 
+/** A quiet uppercase line for state, used as the panel eyebrow. */
+function hardState(label) {
+  return String(label).toUpperCase();
+}
+
 function cancelledPanel() {
   return basePanel({
-    accent: 'neutral',
     badge: 'neutral',
     title: 'Cancelled',
-    description: 'No changes were made.',
+    description: 'Nothing changed.',
   });
 }
 
 function expiredPanel() {
   return basePanel({
-    accent: 'neutral',
     badge: 'neutral',
     title: 'Confirmation expired',
-    description: 'No changes were made. Run the command again if you still want to continue.',
+    description: 'Nothing changed. Run the command again if you still want to continue.',
   });
 }
 
 function noPermissionPanel() {
-  return errorPanel('No permission.', 'Access denied');
+  return basePanel({
+    badge: 'danger',
+    eyebrow: hardState('Access denied'),
+    title: 'You cannot run this',
+    description: 'Your rank is too low for this command. Ask an owner if you need access.',
+  });
 }
 
 function startupPanel(warnings) {
-  return warningPanel(warnings.map((line) => `• ${line}`).join('\n'), 'Startup configuration notice');
+  return basePanel({
+    badge: 'warning',
+    eyebrow: hardState('Startup'),
+    title: 'Configuration notice',
+    description: warnings.map((line) => `• ${line}`).join('\n'),
+  });
 }
 
 /* -------------------------------------------------------------------------- */
 /* Public trap panel                                                           */
 /* -------------------------------------------------------------------------- */
 
+/** The disabled pill under the warning text. */
+function threatCounterRow(total) {
+  return new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId('trap:counter')
+      .setLabel(`${THREAT_LABEL} · ${total}`)
+      .setStyle(ButtonStyle.Secondary)
+      .setDisabled(true),
+  );
+}
+
 /**
- * The sticky trap panel shown in the configured channel.
+ * The sticky panel in the configured trap channel. Public: it must never show
+ * a setting, a channel, a role or the trigger mode.
  * @param {import('discord.js').Client} client
  * @param {number} count
- * @param {'all'|'links'|'media'|'links_media'} triggerMode
  */
-function trapPanel(client, count, triggerMode = 'all') {
-  const total = Number.isFinite(Number(count)) ? Number(count) : 0;
-  const rule = TRIGGER_RULES[triggerMode] ?? TRIGGER_RULES.all;
+function trapPanel(client, count) {
+  const total = Number.isFinite(Number(count)) ? Math.max(0, Math.floor(Number(count))) : 0;
   const avatar = client?.user?.displayAvatarURL?.({ extension: 'png', size: 256 }) || null;
 
   return basePanel({
-    accent: 'trap',
     banner: 'trap',
     thumbnailUrl: avatar,
+    eyebrow: hardState('Victus Guard'),
     titleLevel: 1,
-    title: '🚫 DO NOT SEND MESSAGES IN THIS CHANNEL',
+    title: 'This channel is a dead end.',
     description: [
-      'This channel is a **security trap for spam bots**. There is never a reason for a real member to post here.',
-      `${rule} is treated as automated spam and the sender is **removed immediately**.`,
+      'It is a bait channel. No real member needs to post here.',
+      'Every message is read as automated spam. The account is soft-banned: it leaves the server now, comes back at once, and its recent messages are cleared.',
     ].join('\n\n'),
     body: [
-      { label: '🪤 Caught', value: `\`${total}\` ${total === 1 ? 'account' : 'accounts'} removed` },
-      { label: '🔐 Protected', value: 'Every message is scanned automatically' },
+      field('What happens next', 'The message is removed and the account is out for a moment. Nothing is held against a real member.'),
+      field('Removed by mistake?', 'Secure your account first, then ask a moderator for a fresh invite.'),
+      { row: threatCounterRow(total) },
     ],
-    footer: `${client?.user?.username ?? 'Security Bot'} • Security Trap`,
+    footer: FOOTER,
   });
 }
 
 /** DM sent to a caught user before the soft ban. */
 function removalDmPanel(guild, inviteUrl) {
   const lines = [
-    `You posted a message in **${guild.name}** and were removed automatically.`,
+    `You posted in **${truncate(guild.name, 80)}** and were removed by the security trap.`,
     '',
-    'That channel is a security trap for compromised accounts and spam bots. If you wrote that message yourself, your account may have been taken over.',
-    '',
-    '**What to do now**',
-    '• Change your Discord password immediately',
-    '• Enable two-factor authentication (2FA)',
-    '• Remove suspicious authorized apps under **Settings → Authorized Apps**',
-    '• Review your connected accounts and active sessions',
-    '',
-    inviteUrl
-      ? `Once your account is secured you can rejoin: ${inviteUrl}`
-      : 'Once your account is secured, ask a server admin for a new invite.',
+    'That channel is a bait channel for spam bots and compromised accounts. If you wrote that message yourself, someone else may be using your account.',
   ];
 
   return basePanel({
-    accent: 'danger',
     banner: 'danger',
-    title: `🚫 Removed from ${truncate(guild.name, 80)}`,
+    eyebrow: hardState('Security notice'),
+    title: 'You were removed from the server',
     description: lines.join('\n'),
-    footer: `${guild.name} • Security`,
+    body: [
+      field('Secure your account', [
+        '• Change your Discord password now',
+        '• Turn on two-factor authentication',
+        '• Remove unknown apps under Settings → Authorized Apps',
+        '• Review your active sessions and connected accounts',
+      ].join('\n')),
+      field('Rejoin', inviteUrl
+        ? `Once your account is safe, use this link: ${inviteUrl}`
+        : 'Ask a server admin for a fresh invite once your account is safe.'),
+    ],
+    footer: FOOTER,
   });
 }
 
 /** Super Owner alert, e.g. a failed unban. */
 function alertPanel(title, description) {
-  return basePanel({ accent: 'danger', banner: 'danger', title, description });
+  return basePanel({ badge: 'danger', eyebrow: hardState('Super Owner'), title, description });
 }
 
 /* -------------------------------------------------------------------------- */
-/* Status / diagnostics                                                        */
+/* Status / diagnostics (private only)                                         */
 /* -------------------------------------------------------------------------- */
 
 function permissionPanel(report, note = null) {
   const clean = report.ok && report.warnings.length === 0;
-  const variant = clean ? 'success' : report.ok ? 'warning' : 'danger';
+  const state = clean ? 'success' : report.ok ? 'warning' : 'danger';
   const body = [];
   if (note) body.push(note);
   body.push(
-    { label: 'Administrator', value: report.admin ? '✅ Granted' : '➖ Not granted (individual permissions are checked)' },
-    { label: 'Bot top role', value: truncate(report.botTopRole || 'unknown', 100) },
-    { label: 'Guild', value: `\`${report.guildId}\`` },
+    field('Administrator', report.admin ? 'Granted' : 'Not granted (single permissions are checked instead)'),
+    field('Bot top role', truncate(report.botTopRole || 'unknown', 100)),
+    field('Server', `\`${report.guildId}\``),
   );
 
   if (report.issues.length > 0) {
-    body.push({ label: '❌ Issues', value: report.issues.map((line) => `• ${line}`).join('\n') });
+    body.push(field('Issues', report.issues.map((line) => `• ${line}`).join('\n')));
   }
   if (report.warnings.length > 0) {
-    body.push({ label: '⚠️ Warnings', value: report.warnings.map((line) => `• ${line}`).join('\n') });
+    body.push(field('Warnings', report.warnings.map((line) => `• ${line}`).join('\n')));
   }
   if (clean) {
-    body.push({ label: 'Checks', value: '• Core permissions\n• Trap, log and panel channels\n• Role hierarchy' });
+    body.push(field('Checked', '• Core permissions\n• Trap, log and panel channels\n• Role hierarchy'));
   }
-  body.push({
-    label: 'Hierarchy note',
-    value: report.deep === false
-      ? 'The member role hierarchy was not scanned because the trap is OFF. Run `/permcheck` for the full scan.'
-      : "Administrator does not override role hierarchy. Members whose highest role is at or above the bot's highest role are skipped, and the server owner is always skipped.",
-  });
+  body.push(field(
+    'Hierarchy note',
+    report.deep === false
+      ? 'The member hierarchy was not scanned because the trap is OFF. Run `/permcheck` for the full scan.'
+      : 'Administrator does not bypass role hierarchy. The server owner is always skipped.',
+  ));
 
   return basePanel({
-    accent: variant,
-    banner: variant,
-    title: `🛡️ Permission check — ${truncate(report.guildName, 80)}`,
+    badge: state,
+    eyebrow: hardState('Permission check'),
+    title: truncate(report.guildName, 80),
     description: clean
-      ? 'All required permissions are present and the role hierarchy allows soft bans.'
+      ? 'Every required permission is present and the hierarchy allows soft bans.'
       : 'The bot needs attention before the trap can work reliably.',
     body,
-    footer: `${FOOTER} • ${new Date().toUTCString()}`,
   });
 }
 
 function statusPanel(report, row = null, note = null) {
-  const on = report.enabled;
-  const variant = on ? 'success' : 'neutral';
+  const on = Boolean(report.enabled);
   const body = [];
   if (note) body.push(note);
   body.push(
-    { label: 'Trap', value: on ? '🟢 ON' : '🔴 OFF' },
-    { label: 'Presence', value: `${report.presenceIcon} ${report.actualPresence}${report.presenceMatches ? ' ✅' : ' ❌ (mismatch)'}` },
-    {
-      label: 'App description',
-      value: report.description === null
-        ? '❔ Unavailable (API error)'
-        : `${truncate(report.description || '(empty)', 60)}${report.descriptionMatches ? ' ✅' : ' ❌ (mismatch)'}`,
-    },
-    { label: 'Uptime', value: formatDuration(report.uptimeMs) },
-    { label: 'Ban channels', value: `\`${report.banChannelCount}\`` },
-    { label: 'Whitelisted roles', value: `\`${report.whitelistCount}\`` },
-    { label: 'Trigger mode', value: `\`${report.triggerMode ?? 'all'}\`` },
-    { label: 'Log channel', value: report.logChannelId ? `<#${report.logChannelId}>` : '*not set*' },
-    {
-      label: 'Sticky panel',
-      value: report.embedChannelId
-        ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' *(needs re-post)*'}`
-        : '*not set*',
-    },
-    { label: 'Prefix', value: report.prefix ? `\`${report.prefix}\`` : '*not set*' },
-    { label: 'Expected', value: `Presence \`${report.expectedPresence}\` • Description \`${truncate(report.desiredDescription, 40)}\`` },
+    field('Trap', on ? '**ON** — messages in trap channels trigger a soft ban' : '**OFF** — trap channels are ignored'),
+    field('Presence', `${report.actualPresence} (${report.presenceMatches ? 'matches' : 'differs from expected'})`),
+    field('App description', report.description === null
+      ? 'Unavailable'
+      : `${truncate(report.description || '(empty)', 60)} (${report.descriptionMatches ? 'matches' : 'differs'})`),
+    field('Uptime', formatDuration(report.uptimeMs)),
+    field('Trap channels', `\`${report.banChannelCount}\``),
+    field('Whitelisted roles', `\`${report.whitelistCount}\``),
+    field('Trigger mode', `\`${report.triggerMode ?? 'all'}\``),
+    field('Log channel', report.logChannelId ? `<#${report.logChannelId}>` : '*not set*'),
+    field('Sticky panel', report.embedChannelId
+      ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' (needs a re-post)'}`
+      : '*not set*'),
+    field('Prefix', report.prefix ? `\`${report.prefix}\`` : '*not set*'),
+    field('Expected', `Presence \`${report.expectedPresence}\`\nDescription \`${truncate(report.desiredDescription, 40)}\``),
   );
   if (row) body.push({ row });
 
   return basePanel({
-    accent: variant,
-    banner: variant,
-    title: `📡 Status — ${truncate(report.guildName, 80)}`,
+    badge: on ? 'success' : 'neutral',
+    eyebrow: hardState('Trap status'),
+    title: truncate(report.guildName, 80),
     description: on
-      ? 'The trap is **ON**: messages in ban channels trigger a soft ban.'
-      : 'The trap is **OFF**: ban channels are ignored and the sticky panel is not maintained.',
+      ? 'The trap is armed and watchful.'
+      : 'The trap is asleep. Trap channels do nothing and the sticky panel is not maintained.',
     body,
   });
 }
 
 function pingPanel(data) {
   return basePanel({
-    accent: 'brand',
-    banner: 'brand',
-    title: '🏓 Ping & System',
+    eyebrow: hardState('System'),
+    title: 'Latency and load',
     body: [
-      { label: 'API latency', value: data.apiLatency === null ? 'n/a' : `\`${data.apiLatency} ms\`` },
-      { label: 'WebSocket', value: `\`${data.wsLatency} ms\`` },
-      { label: 'Server count', value: `\`${data.guildCount}\`` },
-      { label: 'Memory (RSS)', value: `\`${formatBytes(data.rss)}\`` },
-      { label: 'Heap', value: `\`${formatBytes(data.heapUsed)} / ${formatBytes(data.heapTotal)}\`` },
-      { label: 'CPU', value: `\`${data.cpuPercent.toFixed(1)} %\`` },
-      { label: 'Uptime', value: formatDuration(data.clientUptime) },
-      { label: 'Process uptime', value: formatDuration(data.processUptime) },
-      { label: 'Platform', value: `\`${data.platform}\`` },
-      { label: 'Node.js', value: `\`${data.nodeVersion}\`` },
-      { label: 'discord.js', value: `\`v${data.djsVersion}\`` },
-      { label: 'Shards', value: `\`${data.shardCount}\`` },
+      field('Latency', `API \`${data.apiLatency === null ? 'n/a' : `${data.apiLatency} ms`}\` · WebSocket \`${data.wsLatency} ms\``),
+      field('Memory', `RSS \`${formatBytes(data.rss)}\` · Heap \`${formatBytes(data.heapUsed)} / ${formatBytes(data.heapTotal)}\``),
+      field('Load', `CPU \`${data.cpuPercent.toFixed(1)} %\` · Shards \`${data.shardCount}\` · Servers \`${data.guildCount}\``),
+      field('Uptime', `Client ${formatDuration(data.clientUptime)} · Process ${formatDuration(data.processUptime)}`),
+      field('Runtime', `Node.js \`${data.nodeVersion}\` · discord.js \`v${data.djsVersion}\` · \`${data.platform}\``),
     ],
   });
 }
@@ -552,84 +599,74 @@ function pingPanel(data) {
  * @param {{ guildName: string, steps: Array<{label: string, state: 'ok'|'skip'|'fail', detail: string}>, report: object|null, permission: object|null }} data
  */
 function setupPanel({ guildName, steps = [], report = null, permission = null }) {
-  const icons = { ok: '✅', skip: '➖', fail: '❌' };
+  const marks = { ok: 'Done', skip: 'Skipped', fail: 'Failed' };
   const anyFail = steps.some((step) => step.state === 'fail');
   const hasIssues = permission ? permission.issues.length > 0 : false;
-  const variant = anyFail || hasIssues ? 'danger' : report?.enabled ? 'success' : 'warning';
+  const state = anyFail || hasIssues ? 'danger' : report?.enabled ? 'success' : 'warning';
 
   const body = [
-    {
-      label: 'Steps',
-      value: steps.map((step) => `${icons[step.state] ?? '•'} **${step.label}** — ${truncate(step.detail, 500)}`).join('\n'),
-    },
+    field('Steps', steps
+      .map((step) => `**${marks[step.state] ?? 'Step'}** — ${step.label}\n${truncate(step.detail, 300)}`)
+      .join('\n\n')),
   ];
 
   if (report) {
-    body.push({
-      label: 'Final check',
-      value: [
-        `Trap: ${report.enabled ? '🟢 ON' : '🔴 OFF'}`,
-        `Trap channels: \`${report.banChannelCount}\``,
-        `Whitelisted roles: \`${report.whitelistCount}\``,
-        `Log channel: ${report.logChannelId ? `<#${report.logChannelId}>` : '*not set*'}`,
-        `Sticky panel: ${report.embedChannelId ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' *(needs re-post)*'}` : '*not set*'}`,
-        `Trigger mode: \`${report.triggerMode ?? 'all'}\``,
-        `Presence: ${report.presenceIcon} ${report.actualPresence}`,
-      ].join('\n'),
-    });
+    body.push(field('Final check', [
+      `Trap: ${report.enabled ? '**ON**' : '**OFF**'}`,
+      `Trap channels: \`${report.banChannelCount}\``,
+      `Whitelisted roles: \`${report.whitelistCount}\``,
+      `Log channel: ${report.logChannelId ? `<#${report.logChannelId}>` : '*not set*'}`,
+      `Sticky panel: ${report.embedChannelId ? `<#${report.embedChannelId}>${report.embedMessageId ? '' : ' (needs a re-post)'}` : '*not set*'}`,
+      `Trigger mode: \`${report.triggerMode ?? 'all'}\``,
+      `Presence: ${report.actualPresence}`,
+    ].join('\n')));
   }
 
   if (permission) {
-    body.push({
-      label: 'Permissions',
-      value: permission.ok
-        ? '✅ All required permissions and channel access are present.'
-        : '❌ Issues found, see below.',
-    });
+    body.push(field('Permissions', permission.ok
+      ? 'All required permissions and channel access are present.'
+      : 'Issues found, see below.'));
     if (permission.issues.length > 0) {
-      body.push({ label: '❌ Issues', value: permission.issues.map((line) => `• ${line}`).join('\n') });
+      body.push(field('Issues', permission.issues.map((line) => `• ${line}`).join('\n')));
     }
     if (permission.warnings.length > 0) {
-      body.push({ label: '⚠️ Warnings', value: permission.warnings.map((line) => `• ${line}`).join('\n') });
+      body.push(field('Warnings', permission.warnings.map((line) => `• ${line}`).join('\n')));
     }
   }
 
   return basePanel({
-    accent: variant,
-    banner: variant,
-    title: `🧭 Setup — ${truncate(guildName, 80)}`,
+    badge: state,
+    eyebrow: hardState('Setup'),
+    title: truncate(guildName, 80),
     description: report?.enabled
       ? 'The trap is ON. Test it once from a second account and check the log channel.'
       : 'Setup finished, but the trap is OFF. Run `/toggle on` when you are ready.',
     body,
-    footer: `${FOOTER} • ${new Date().toUTCString()}`,
   });
 }
 
 function statsPanel(report) {
   const body = [
-    { label: 'All-time caught', value: `\`${report.total}\`` },
-    { label: 'Caught today', value: `\`${report.today}\`` },
-    { label: 'Caught this week', value: `\`${report.week}\`` },
+    field('All time', `\`${report.total}\``),
+    field('Today', `\`${report.today}\``),
+    field('Last 7 days', `\`${report.week}\``),
   ];
 
   if (report.recent.length === 0) {
-    body.push({ label: 'Last 5 caught', value: '*No catches recorded yet.*' });
+    body.push(field('Last five', '*No catches recorded yet.*'));
   } else {
-    const lines = report.recent.map((entry) => {
+    body.push(field('Last five', report.recent.map((entry) => {
       const time = discordTimestamp(Date.parse(entry.timestamp), 'R');
       const channel = entry.channelId ? `<#${entry.channelId}>` : 'unknown channel';
       return `• **${truncate(entry.username || entry.userId, 40)}** (\`${entry.userId}\`) — ${channel} — ${time}`;
-    });
-    body.push({ label: 'Last 5 caught', value: lines.join('\n') });
+    }).join('\n')));
   }
 
   return basePanel({
-    accent: 'brand',
-    banner: 'brand',
-    title: `📊 Trap statistics — ${truncate(report.guildName, 80)}`,
+    eyebrow: hardState('Catch log'),
+    title: truncate(report.guildName, 80),
+    description: 'Counters use UTC days. `/resetstats` sets them back to zero.',
     body,
-    footer: `${FOOTER} • counters are UTC based • reset with /resetstats`,
   });
 }
 
@@ -660,7 +697,7 @@ function helpRow(groups, selected = null) {
 
 function helpHomeRow() {
   return new ActionRowBuilder().addComponents(
-    button({ customId: 'help:home', label: 'All commands', emoji: '🏠' }),
+    button({ customId: 'help:home', label: 'All commands' }),
   );
 }
 
@@ -674,49 +711,38 @@ function helpMenuPanel(client, { selected = null } = {}) {
   const group = selected ? groups.find((item) => item.key === selected) : null;
 
   if (group && group.commands.length > 0) {
-    const body = group.commands.map((entry) => ({
-      label: `/${entry.name}`,
-      value: [
-        entry.description,
-        ...entry.usage.map((line) => `\`${line}\``),
-        `-# ${entry.access}`,
-      ].join('\n'),
-    }));
+    const body = group.commands.map((entry) => field(
+      `/${entry.name}`,
+      [entry.description, ...entry.usage.map((line) => `\`${line}\``), `-# ${entry.access}`].join('\n'),
+    ));
     body.push({ row: helpRow(groups, group.key) });
     body.push({ row: helpHomeRow() });
 
     return basePanel({
-      accent: 'brand',
-      banner: 'brand',
-      badge: 'brand',
+      eyebrow: hardState('Command guide'),
       title: group.label,
       description: group.description,
       body,
-      footer: `${FOOTER} • ${total} commands • the menu switches group`,
+      footer: `${FOOTER} · ${total} commands`,
     });
   }
 
   const body = groups
     .filter((item) => item.commands.length > 0)
-    .map((item) => ({
-      label: item.label,
-      value: item.commands.map((entry) => `\`/${entry.name}\` — ${truncate(entry.description, 120)}`).join('\n'),
-    }));
+    .map((item) => field(
+      item.label,
+      item.commands.map((entry) => `\`/${entry.name}\` — ${truncate(entry.description, 120)}`).join('\n'),
+    ));
 
-  body.push({
-    label: 'Super Owner DMs',
-    value: 'Every command above also works from a DM with the `!` prefix, for example `!status` or `!toggle on`.',
-  });
+  body.push(field('In a DM', 'Every command also works from a DM with the `!` prefix, for example `!status` or `!toggle on`.'));
   body.push({ row: helpRow(groups) });
 
   return basePanel({
-    accent: 'brand',
-    banner: 'brand',
-    badge: 'brand',
-    title: '🤖 Command guide',
+    eyebrow: hardState('Command guide'),
+    title: 'What this bot can do',
     description: 'Pick a group for every usage line, or run `/help command:<name>` for one command.',
     body,
-    footer: `${FOOTER} • ${total} commands`,
+    footer: `${FOOTER} · ${total} commands`,
   });
 }
 
@@ -734,71 +760,55 @@ function helpCommandPanel(client, name) {
 
   const group = groups.find((item) => item.key === entry.group);
   return basePanel({
-    accent: 'brand',
-    banner: 'brand',
-    badge: 'brand',
+    eyebrow: hardState('Command'),
     title: `/${entry.name}`,
     description: entry.description,
     body: [
-      { label: 'Usage', value: entry.usage.map((line) => `\`${line}\``).join('\n') },
-      { label: 'Who can run it', value: entry.access },
-      { label: 'Group', value: group ? group.label : 'Other' },
+      field('Usage', entry.usage.map((line) => `\`${line}\``).join('\n')),
+      field('Who can run it', entry.access),
+      field('Group', group ? group.label : 'Other'),
       { row: helpRow(groups, entry.group) },
       { row: helpHomeRow() },
     ],
-    footer: `${FOOTER} • /help for the full list`,
+    footer: `${FOOTER} · /help for the full list`,
   });
 }
 
 function helpPanel(client) {
   return basePanel({
-    accent: 'brand',
-    banner: 'brand',
-    badge: 'brand',
-    title: '🤖 Super Owner DM commands',
-    description: 'All commands use the `!` prefix. Commands that act on a server accept an optional trailing `[guildId]`; if the bot is in one server it is used automatically. In a server, `/help` opens the interactive command guide.',
+    eyebrow: hardState('Super Owner DMs'),
+    title: 'Commands by direct message',
+    description: 'All commands use the `!` prefix. Commands that act on a server accept an optional trailing `[guildId]`; when the bot is in one server it is used automatically.',
     body: [
-      {
-        label: 'General',
-        value: [
-          '`!help` — this message',
-          '`!servers` — list servers, state and channel counts',
-          '`!ping` — latency and system information',
-          '`!config export` — receive config.json as a file',
-        ].join('\n'),
-      },
-      {
-        label: 'Trap control',
-        value: [
-          '`!toggle on|off [guildId]`',
-          '`!status [guildId]`',
-          '`!stats [guildId]`',
-          '`!resetstats [guildId]` — set the counters back to zero',
-          '`!resync [guildId]` — re-apply presence + app description',
-        ].join('\n'),
-      },
-      {
-        label: 'Configuration',
-        value: [
-          '`!whitelist add|remove|view <roleId> [guildId]`',
-          '`!banchannel set|remove|view <channelId> [guildId]`',
-          '`!triggermode set|view <mode> [guildId]` — all, links, media or links_media',
-          '`!logchannel set|remove|view <channelId> [guildId]`',
-          '`!embed send|remove <channelId> [guildId]`',
-          '`!prefix set|remove|view <prefix> [guildId]` — text commands in the server',
-        ].join('\n'),
-      },
-      {
-        label: 'People',
-        value: [
-          '`!owner add|remove|list <userId>`',
-          '`!junior add|remove|list <userId>`',
-          '`!permcheck [guildId]`',
-          '`!leave <guildId>`',
-        ].join('\n'),
-      },
+      field('General', [
+        '`!help` — this message',
+        '`!servers` — list servers, state and channel counts',
+        '`!ping` — latency and system information',
+        '`!config export` — receive config.json as a file',
+      ].join('\n')),
+      field('Trap control', [
+        '`!toggle on|off [guildId]`',
+        '`!status [guildId]`',
+        '`!stats [guildId]`',
+        '`!resetstats [guildId]` — set the counters back to zero',
+        '`!resync [guildId]` — re-apply presence and description',
+      ].join('\n')),
+      field('Configuration', [
+        '`!whitelist add|remove|view <roleId> [guildId]`',
+        '`!banchannel set|remove|view <channelId> [guildId]`',
+        '`!triggermode set|view <mode> [guildId]` — all, links, media or links_media',
+        '`!logchannel set|remove|view <channelId> [guildId]`',
+        '`!embed send|remove <channelId> [guildId]`',
+        '`!prefix set|remove|view <prefix> [guildId]` — text commands in the server',
+      ].join('\n')),
+      field('People', [
+        '`!owner add|remove|list <userId>`',
+        '`!junior add|remove|list <userId>`',
+        '`!permcheck [guildId]`',
+        '`!leave <guildId>`',
+      ].join('\n')),
     ],
-    footer: `${FOOTER} • ${client.user?.username ?? 'Security Bot'}`,
+    footer: FOOTER,
   });
 }
 
@@ -806,20 +816,23 @@ function serversPanel(client) {
   const { getGuild } = require('./config');
   const guilds = [...client.guilds.cache.values()];
 
-  const lines = guilds.map((guild, index) => {
+  const body = guilds.map((guild, index) => {
     const config = getGuild(guild.id);
-    return [
-      `**${index + 1}. ${truncate(guild.name, 60)}**`,
-      `ID: \`${guild.id}\` • Members: \`${guild.memberCount ?? '?'}\``,
-      `Trap: ${config.enabled ? '🟢 ON' : '🔴 OFF'} • Ban channels: \`${config.banChannels.length}\``,
-    ].join('\n');
+    return field(
+      `${index + 1}. ${truncate(guild.name, 60)}`,
+      [
+        `ID \`${guild.id}\` · ${guild.memberCount ?? '?'} members`,
+        `Trap ${config.enabled ? 'ON' : 'OFF'} · ${config.banChannels.length} trap channel(s)`,
+      ].join('\n'),
+    );
   });
 
+  if (body.length === 0) body.push(field('Servers', '*The bot is not in any server.*'));
+
   return basePanel({
-    accent: 'brand',
-    banner: 'brand',
-    title: `🏠 Servers (${guilds.length})`,
-    description: truncate(lines.join('\n\n') || '*The bot is not in any servers.*', 3500),
+    eyebrow: hardState('Servers'),
+    title: `${guilds.length} connected`,
+    body,
   });
 }
 
@@ -835,30 +848,29 @@ function trapLogPanel({ guild, author, member, snapshot, banned, banError, unban
 
   const links = (snapshot.content.match(/https?:\/\/\S+/gi) || []).slice(0, 5);
   const resultLines = [
-    `Ban: ${banned ? '✅ success' : `❌ failed (${truncate(banError || 'unknown error', 200)})`}`,
-    `DM: ${dmDelivered ? '✅ sent' : '➖ failed / closed'}`,
-    `Unban: ${banned ? (unbanned ? '✅ success' : `❌ failed (${truncate(unbanError || 'unknown error', 200)})`) : '➖ skipped'}`,
+    `Ban: ${banned ? 'success' : `failed (${truncate(banError || 'unknown error', 200)})`}`,
+    `DM: ${dmDelivered ? 'sent' : 'failed or closed'}`,
+    `Unban: ${banned ? (unbanned ? 'success' : `failed (${truncate(unbanError || 'unknown error', 200)})`) : 'skipped'}`,
   ];
 
-  const variant = banned ? 'danger' : 'warning';
   return basePanel({
-    accent: variant,
-    banner: variant,
-    title: skipped ? '⚠️ Security trap skipped' : '🪤 Security trap triggered',
+    badge: skipped ? 'warning' : 'danger',
+    eyebrow: hardState('Trap log'),
+    title: skipped ? 'Trap skipped' : 'Trap triggered',
     body: [
-      { label: 'User', value: `${author.username}\n\`${author.id}\`` },
-      { label: 'Account', value: `${discordTimestamp(created, 'f')}${ageDays === null ? '' : `\n${ageDays} day(s) old`}` },
-      { label: 'Joined server', value: joined ? discordTimestamp(joined, 'f') : 'unknown' },
-      { label: 'Channel', value: `<#${snapshot.channelId}>` },
-      { label: 'Time', value: discordTimestamp(Date.now(), 'f') },
-      { label: 'Message ID', value: `\`${snapshot.messageId}\`` },
-      { label: 'Message content', value: snapshot.content ? truncate(snapshot.content, 900) : '*empty*' },
-      { label: 'Attachments / links', value: truncate([...attachmentLines, ...links].join('\n') || '*none*', 900) },
+      field('User', `${author.username}\n\`${author.id}\``),
+      field('Account', `${discordTimestamp(created, 'f')}${ageDays === null ? '' : `\n${ageDays} day(s) old`}`),
+      field('Joined server', joined ? discordTimestamp(joined, 'f') : 'unknown'),
+      field('Channel', `<#${snapshot.channelId}>`),
+      field('Time', discordTimestamp(Date.now(), 'f')),
+      field('Message ID', `\`${snapshot.messageId}\``),
+      field('Message content', snapshot.content ? truncate(snapshot.content, 900) : '*empty*'),
+      field('Attachments and links', truncate([...attachmentLines, ...links].join('\n') || '*none*', 900)),
       skipped
-        ? { label: 'Skip reason', value: truncate(skipped, 900) }
-        : { label: 'Result', value: resultLines.join('\n') },
+        ? field('Skip reason', truncate(skipped, 900))
+        : field('Result', resultLines.join('\n')),
     ],
-    footer: `${guild.name} • ${FOOTER}`,
+    footer: `${FOOTER} · ${truncate(guild.name, 80)}`,
   });
 }
 
@@ -866,7 +878,12 @@ function peoplePanel({ title, people, empty }) {
   const description = people.length > 0
     ? people.map((person, index) => `**${index + 1}.** <@${person.id}> (\`${person.id}\`) — ${person.username}`).join('\n')
     : empty;
-  return infoPanel(`${title} (${people.length})`, description);
+  return basePanel({
+    badge: 'info',
+    eyebrow: hardState('Access'),
+    title: `${title} (${people.length})`,
+    description,
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -878,21 +895,11 @@ function peoplePanel({ title, people, empty }) {
  * @param {string} filePath
  */
 function configExportPanel(filePath) {
-  const container = new ContainerBuilder().setAccentColor(COLORS.brand);
+  const container = new ContainerBuilder();
   const files = [new AttachmentBuilder(filePath, { name: 'config.json' })];
 
-  const banner = bannerAsset('brand');
-  if (banner) {
-    container.addMediaGalleryComponents(
-      new MediaGalleryBuilder().addItems(
-        new MediaGalleryItemBuilder().setURL(banner.url).setDescription('Victus Security'),
-      ),
-    );
-    files.unshift(banner.file);
-  }
-
   container
-    .addTextDisplayComponents(text('## 📁 Config export'))
+    .addTextDisplayComponents(text(`-# ${hardState('Config')}\n## Export`))
     .addSeparatorComponents(divider())
     .addTextDisplayComponents(text('The current `config.json` is attached below.'))
     .addSeparatorComponents(divider())
@@ -919,12 +926,13 @@ function button({ customId, label, style = ButtonStyle.Secondary, emoji = null }
 
 module.exports = {
   FOOTER,
-  TRIGGER_RULES,
   IS_V2,
+  THREAT_LABEL,
   message,
   basePanel,
   text,
   divider,
+  field,
   buttonRow,
   button,
   MAX_COMPONENTS,

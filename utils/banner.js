@@ -1,14 +1,16 @@
 'use strict';
 
 /**
- * Canvas-rendered Victus banners.
+ * Canvas-rendered Victus Guard art, in one neutral palette.
  *
- * The bot draws its own header banners and status badges instead of shipping
- * binary art, so every accent color stays in sync with utils/theme.js and the
- * output stays crisp at any size. Rendering is lazy and cached per variant.
+ * The bot draws its own headers and marks instead of shipping binary art:
+ *   - a wide banner with the wordmark and the Victus "V" mark
+ *   - a square mark with a quiet glyph for the panel state
  *
+ * No colour is used apart from ink, paper and white, so the art matches the
+ * monochrome Components V2 panels. Rendering is lazy and cached per variant.
  * If @napi-rs/canvas cannot load (unsupported platform) every function returns
- * null and the UI simply falls back to text-only Components V2 panels.
+ * null and the UI falls back to text-only panels.
  */
 
 const fs = require('node:fs');
@@ -18,6 +20,7 @@ const { HEX } = require('./theme');
 const BANNER_WIDTH = 1200;
 const BANNER_HEIGHT = 240;
 const BADGE_SIZE = 256;
+const HAIRLINE = 2;
 
 let canvasLib;
 let canvasUnavailable = false;
@@ -34,10 +37,6 @@ function getCanvas() {
     console.warn(`[banner] Canvas rendering disabled (${err.message}).`);
   }
   return canvasLib;
-}
-
-function accentFor(variant) {
-  return HEX[variant] ?? HEX.brand;
 }
 
 /** Resolve a usable font family once: bundled asset first, then system fonts. */
@@ -83,106 +82,125 @@ function roundRect(ctx, x, y, w, h, radius) {
   ctx.closePath();
 }
 
-function drawDotGrid(ctx, w, h, accent) {
+/** The Victus "V": two clean strokes, no fill. */
+function drawV(ctx, cx, cy, size, lineWidth, color) {
   ctx.save();
-  ctx.globalAlpha = 0.10;
-  ctx.fillStyle = accent;
-  for (let x = 22; x < w; x += 30) {
-    for (let y = 22; y < h; y += 30) {
-      ctx.fillRect(x, y, 2, 2);
-    }
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineJoin = 'miter';
+  ctx.lineCap = 'square';
+  ctx.beginPath();
+  ctx.moveTo(cx - size / 2, cy - size / 2);
+  ctx.lineTo(cx, cy + size / 2);
+  ctx.lineTo(cx + size / 2, cy - size / 2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/** Quiet state glyphs, drawn with the same weight as the V. */
+function drawGlyph(ctx, variant, size) {
+  const center = BADGE_SIZE / 2;
+  const half = size / 2;
+  ctx.save();
+  ctx.strokeStyle = HEX.white;
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (variant === 'success') {
+    ctx.beginPath();
+    ctx.moveTo(center - half * 0.8, center + half * 0.05);
+    ctx.lineTo(center - half * 0.15, center + half * 0.65);
+    ctx.lineTo(center + half * 0.85, center - half * 0.6);
+    ctx.stroke();
+  } else if (variant === 'danger') {
+    ctx.beginPath();
+    ctx.moveTo(center - half * 0.7, center - half * 0.7);
+    ctx.lineTo(center + half * 0.7, center + half * 0.7);
+    ctx.moveTo(center + half * 0.7, center - half * 0.7);
+    ctx.lineTo(center - half * 0.7, center + half * 0.7);
+    ctx.stroke();
+  } else if (variant === 'warning') {
+    ctx.beginPath();
+    ctx.moveTo(center, center - half * 0.8);
+    ctx.lineTo(center, center + half * 0.2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(center, center + half * 0.7, 10, 0, Math.PI * 2);
+    ctx.fillStyle = HEX.white;
+    ctx.fill();
+  } else if (variant === 'info') {
+    ctx.beginPath();
+    ctx.arc(center, center - half * 0.55, 10, 0, Math.PI * 2);
+    ctx.fillStyle = HEX.white;
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(center, center - half * 0.15);
+    ctx.lineTo(center, center + half * 0.75);
+    ctx.stroke();
+  } else if (variant === 'neutral') {
+    ctx.beginPath();
+    ctx.moveTo(center - half * 0.75, center);
+    ctx.lineTo(center + half * 0.75, center);
+    ctx.stroke();
+  } else {
+    drawV(ctx, center, center, size * 0.92, 20, HEX.white);
   }
   ctx.restore();
 }
 
-function drawRack(ctx, x, y, width, height, accent) {
-  roundRect(ctx, x, y, width, height, 6);
-  ctx.fillStyle = HEX.lavender;
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = HEX.line;
-  ctx.stroke();
-
-  // Two activity lights.
-  const lightY = y + height / 2 - 3;
-  roundRect(ctx, x + width - 34, lightY, 6, 6, 3);
-  ctx.fillStyle = accent;
-  ctx.fill();
-  roundRect(ctx, x + width - 20, lightY, 6, 6, 3);
-  ctx.fillStyle = HEX.yellow;
-  ctx.fill();
-
-  // Blade divider line.
-  ctx.strokeStyle = HEX.line;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(x + 14, y + height / 2);
-  ctx.lineTo(x + width - 48, y + height / 2);
-  ctx.stroke();
-}
-
-function drawBannerCanvas(variant) {
+function drawBannerCanvas() {
   const lib = getCanvas();
   if (!lib) return null;
-  const accent = accentFor(variant);
 
   const canvas = lib.createCanvas(BANNER_WIDTH, BANNER_HEIGHT);
   const ctx = canvas.getContext('2d');
 
-  // Pale lavender base with a soft light wash.
-  const bg = ctx.createLinearGradient(0, 0, BANNER_WIDTH, BANNER_HEIGHT);
-  bg.addColorStop(0, HEX.lavender);
-  bg.addColorStop(1, HEX.white);
-  ctx.fillStyle = bg;
+  ctx.fillStyle = HEX.paper;
   ctx.fillRect(0, 0, BANNER_WIDTH, BANNER_HEIGHT);
 
-  drawDotGrid(ctx, BANNER_WIDTH, BANNER_HEIGHT, accent);
-
-  // Floating white card.
-  ctx.save();
-  ctx.shadowColor = 'rgba(23, 19, 31, 0.10)';
-  ctx.shadowBlur = 26;
-  ctx.shadowOffsetY = 10;
-  roundRect(ctx, 36, 36, BANNER_WIDTH - 72, BANNER_HEIGHT - 72, 26);
-  ctx.fillStyle = HEX.white;
-  ctx.fill();
-  ctx.restore();
-
-  // Accent bar.
-  roundRect(ctx, 64, 64, 12, BANNER_HEIGHT - 128, 6);
-  ctx.fillStyle = accent;
-  ctx.fill();
+  // Hairline frame: structure without colour.
+  ctx.strokeStyle = HEX.line;
+  ctx.lineWidth = HAIRLINE;
+  roundRect(ctx, 1, 1, BANNER_WIDTH - 2, BANNER_HEIGHT - 2, 0);
+  ctx.stroke();
 
   const family = resolveFont(lib);
   if (family) {
     ctx.fillStyle = HEX.ink;
-    ctx.font = `bold 48px "${family}", sans-serif`;
+    ctx.font = `bold 68px "${family}", sans-serif`;
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText('VICTUS SECURITY', 104, 128);
+    ctx.fillText('VICTUS', 72, 128);
 
     ctx.fillStyle = HEX.muted;
-    ctx.font = `600 20px "${family}", sans-serif`;
-    ctx.fillText('CLOUD PROTECTION', 106, 164);
+    ctx.font = `500 24px "${family}", sans-serif`;
+    ctx.fillText('S E C U R I T Y', 76, 172);
   } else {
     // No usable font: keep a confident composition without text.
-    roundRect(ctx, 104, 96, 320, 16, 8);
+    roundRect(ctx, 72, 90, 300, 18, 9);
     ctx.fillStyle = HEX.ink;
     ctx.fill();
-    roundRect(ctx, 104, 132, 200, 12, 6);
+    roundRect(ctx, 76, 136, 176, 12, 6);
     ctx.fillStyle = HEX.muted;
     ctx.fill();
   }
 
-  // Server rack motif on the right.
-  const rackWidth = 150;
-  const rackHeight = 34;
-  const gap = 12;
-  const stackHeight = rackHeight * 3 + gap * 2;
-  const rackX = BANNER_WIDTH - 72 - 60 - rackWidth;
-  const rackY = (BANNER_HEIGHT - stackHeight) / 2;
-  for (let i = 0; i < 3; i += 1) {
-    drawRack(ctx, rackX, rackY + i * (rackHeight + gap), rackWidth, rackHeight, accent);
-  }
+  // The mark on the right: an ink tile with the V cut out in paper.
+  const tile = 128;
+  const tileX = BANNER_WIDTH - 72 - tile;
+  const tileY = (BANNER_HEIGHT - tile) / 2;
+  roundRect(ctx, tileX, tileY, tile, tile, 26);
+  ctx.fillStyle = HEX.ink;
+  ctx.fill();
+  drawV(ctx, tileX + tile / 2, tileY + tile / 2 + 6, 62, 12, HEX.paper);
+
+  // One quiet rule under the wordmark.
+  ctx.strokeStyle = HEX.line;
+  ctx.lineWidth = HAIRLINE;
+  ctx.beginPath();
+  ctx.moveTo(72, 196);
+  ctx.lineTo(360, 196);
+  ctx.stroke();
 
   return canvas.toBuffer('image/png');
 }
@@ -190,45 +208,15 @@ function drawBannerCanvas(variant) {
 function drawBadgeCanvas(variant) {
   const lib = getCanvas();
   if (!lib) return null;
-  const accent = accentFor(variant);
 
   const canvas = lib.createCanvas(BADGE_SIZE, BADGE_SIZE);
   const ctx = canvas.getContext('2d');
 
-  const bg = ctx.createLinearGradient(0, 0, BADGE_SIZE, BADGE_SIZE);
-  bg.addColorStop(0, accent);
-  bg.addColorStop(1, HEX.ink);
-  roundRect(ctx, 0, 0, BADGE_SIZE, BADGE_SIZE, 56);
-  ctx.fillStyle = bg;
+  roundRect(ctx, 0, 0, BADGE_SIZE, BADGE_SIZE, 60);
+  ctx.fillStyle = HEX.ink;
   ctx.fill();
 
-  // Soft highlight.
-  ctx.save();
-  roundRect(ctx, 0, 0, BADGE_SIZE, BADGE_SIZE, 56);
-  ctx.clip();
-  ctx.globalAlpha = 0.14;
-  ctx.fillStyle = HEX.white;
-  ctx.beginPath();
-  ctx.arc(72, 60, 120, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Centered server-rack glyph.
-  const rackWidth = 132;
-  const rackHeight = 30;
-  const gap = 14;
-  const stackHeight = rackHeight * 3 + gap * 2;
-  const rackX = (BADGE_SIZE - rackWidth) / 2;
-  const rackY = (BADGE_SIZE - stackHeight) / 2;
-  for (let i = 0; i < 3; i += 1) {
-    const y = rackY + i * (rackHeight + gap);
-    roundRect(ctx, rackX, y, rackWidth, rackHeight, 7);
-    ctx.fillStyle = HEX.white;
-    ctx.fill();
-    roundRect(ctx, rackX + rackWidth - 26, y + rackHeight / 2 - 4, 8, 8, 4);
-    ctx.fillStyle = i === 1 ? HEX.yellow : accent;
-    ctx.fill();
-  }
+  drawGlyph(ctx, variant, 120);
 
   return canvas.toBuffer('image/png');
 }
@@ -240,7 +228,7 @@ function renderBanner(variant = 'brand') {
 
 /** @returns {{ buffer: Buffer, name: string } | null} */
 function renderBadge(variant = 'brand') {
-  return render('badge', variant, drawBadgeCanvas);
+  return render('badge', variant, () => drawBadgeCanvas(variant));
 }
 
 function render(kind, variant, draw) {

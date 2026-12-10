@@ -552,7 +552,7 @@ async function main() {
     assert.strictEqual(report.recent.length, 2);
     const panel = ui.statsPanel(report);
     assert.strictEqual(containerOf(panel).type, 17, 'stats panel must be a Components V2 container');
-    assert.ok(textOf(panel).includes('Trap statistics'));
+    assert.ok(textOf(panel).includes('CATCH LOG'));
   });
 
   await check('trap soft bans, DMs, unbans and logs', async () => {
@@ -778,37 +778,57 @@ async function main() {
     assert.ok(log.createLogger('check'), 'createLogger must return a logger');
   });
 
-  await check('a prefix message runs the same command as the slash command', async () => {
+  await check('a prefix command answers in DMs and never in the channel', async () => {
     await actions.prefixSet(guild, 'vg!');
 
-    const replies = [];
+    const dms = [];
+    const channelPosts = [];
     const prefixChannel = {
       id: channelId,
       type: ChannelType.GuildText,
       sendTyping: async () => {},
-      send: async (payload) => { replies.push(payload); return { id: '121212121212121212' }; },
+      send: async (payload) => { channelPosts.push(payload); return { id: '121212121212121212' }; },
       messages: { fetch: async () => null },
     };
-    const makeMessage = (content) => ({
+    const makeMessage = (content, authorId = process.env.SUPER_OWNER_ID) => ({
       id: 'eeeeeeeeeeeeeeeeee',
       guild,
       channel: prefixChannel,
-      member: { id: process.env.SUPER_OWNER_ID },
-      author: { id: process.env.SUPER_OWNER_ID, bot: false, send: async () => {} },
+      member: { id: authorId },
+      author: {
+        id: authorId,
+        bot: false,
+        send: async (payload) => {
+          dms.push(payload);
+          return { id: '131313131313131313', edit: async () => ({}), delete: async () => {}, awaitMessageComponent: async () => null };
+        },
+      },
       content,
       mentions: { channels: { first: () => null }, roles: { first: () => null }, users: { first: () => null } },
       reply: async (payload) => {
-        replies.push(payload);
-        return { id: '131313131313131313', edit: async () => ({}), delete: async () => {}, awaitMessageComponent: async () => null };
+        channelPosts.push(payload);
+        return { id: '141414141414141414', edit: async () => ({}), delete: async () => {}, awaitMessageComponent: async () => null };
       },
     });
 
     assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('vg!stats')), true);
-    assert.ok(replies.length > 0, 'the prefix command did not reply');
+    assert.ok(dms.length > 0, 'the prefix command must answer in DMs');
+    for (const payload of dms) assertV2(payload, 'prefix DM reply');
+    assert.strictEqual(channelPosts.length, 0, 'a prefix command must never post in the channel');
 
-    const before = replies.length;
+    // A member without a tier only gets a private warning, never a channel reply.
+    const beforeStranger = dms.length;
+    assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('vg!stats', '123456789012345678')), true);
+    assert.ok(dms.length > beforeStranger, 'the permission warning must be sent by DM');
+    assert.strictEqual(channelPosts.length, 0, 'a permission warning must never reach the channel');
+
+    // An unknown command is private too.
+    assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('vg!nope')), true);
+    assert.strictEqual(channelPosts.length, 0, 'an unknown prefix command must never reach the channel');
+
+    const before = dms.length;
     assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('plain text')), false);
-    assert.strictEqual(replies.length, before, 'a message without the prefix must be ignored');
+    assert.strictEqual(dms.length, before, 'a message without the prefix must be ignored');
 
     await actions.prefixRemove(guild);
   });
@@ -968,22 +988,22 @@ async function main() {
     assert.strictEqual(after.enabled, true, 'setup must arm the trap by default');
 
     const text = textOf(sent[sent.length - 1]);
-    assert.ok(text.includes('Setup'), 'the setup panel must have a title');
+    assert.ok(text.includes('SETUP'), 'the setup panel must have a title');
     assert.ok(text.includes('Final check'), 'the setup panel must show the final check');
-    assert.ok(text.includes('✅'), 'a finished step must show a tick');
+    assert.ok(text.includes('Done'), 'a finished step must say Done');
 
     // The optional steps can be left out, and the last step can be skipped.
     config.getGuild(guild.id).enabled = false;
     const second = await runCommand('setup', { options: { trap_channel: channel, arm: false } });
     assert.strictEqual(config.getGuild(guild.id).enabled, false, 'arm:false must leave the trap OFF');
     const secondText = textOf(second[second.length - 1]);
-    assert.ok(secondText.includes('➖'), 'a skipped step must show a dash');
+    assert.ok(secondText.includes('Skipped'), 'a skipped step must say Skipped');
   });
 
   await check('help lists every command and the group menu switches views', async () => {
     const overview = await runCommand('help');
     const overviewText = textOf(overview[overview.length - 1]);
-    assert.ok(overviewText.includes('Command guide'), 'the help panel needs a title');
+    assert.ok(overviewText.includes('COMMAND GUIDE'), 'the help panel needs a title');
     assert.ok(overviewText.includes('/setup'), 'the help panel must list /setup');
     assert.ok(overviewText.includes('/triggermode'), 'the help panel must list every command');
     assert.ok(overviewText.includes('Start here'), 'the help panel must group the commands');
@@ -1011,7 +1031,7 @@ async function main() {
     home.interaction.customId = 'help:home';
     await interactionEvent.execute(fakeClient, home.interaction);
     assert.ok(home.sent.length > 0, 'the home button did not reply');
-    assert.ok(textOf(home.sent[home.sent.length - 1]).includes('Command guide'));
+    assert.ok(textOf(home.sent[home.sent.length - 1]).includes('COMMAND GUIDE'));
   });
 
   await check('toggle, status, stats, ping and people commands reply', async () => {
@@ -1102,22 +1122,28 @@ async function main() {
   });
 
   await check('presence labels and descriptions match the spec', () => {
-    assert.strictEqual(presenceUtil.desiredDescription(true), '🟢 Status: ON');
-    assert.strictEqual(presenceUtil.desiredDescription(false), '🔴 Status: OFF');
-    assert.ok(presenceUtil.presenceText(true).includes('🟢 ON'));
-    assert.ok(presenceUtil.presenceText(false).includes('🔴 OFF'));
+    assert.strictEqual(presenceUtil.desiredDescription(true), 'Status: ON');
+    assert.strictEqual(presenceUtil.desiredDescription(false), 'Status: OFF');
+    assert.ok(presenceUtil.presenceText(true).includes('ON'));
+    assert.ok(presenceUtil.presenceText(false).includes('OFF'));
+    assert.strictEqual(presenceUtil.presenceBadge('ON'), 'ON');
+    assert.strictEqual(presenceUtil.presenceBadge('OFF'), 'OFF');
     const anyEnabled = Object.values(config.getConfig().guilds).some((entry) => entry.enabled === true);
     assert.strictEqual(presenceUtil.globalLabel(), anyEnabled ? 'ON' : 'OFF');
   });
 
-  await check('trap panel shows the live counter and warning title', () => {
-    const panel = ui.trapPanel(fakeClient, 7);
+  await check('trap panel shows the live counter and hides every setting', () => {
+    const panel = ui.trapPanel(fakeClient, 7, 'links_media');
     assert.strictEqual(containerOf(panel).type, 17, 'trap panel must be a Components V2 container');
     const text = textOf(panel);
-    assert.ok(text.includes('DO NOT SEND MESSAGES IN THIS CHANNEL'));
-    assert.ok(text.includes('🪤 Caught'));
-    assert.ok(text.includes('7'));
-    assert.ok(text.includes('SecurityBot • Security Trap'));
+    assert.ok(text.includes('This channel is a dead end.'), 'the trap panel needs its own title');
+    assert.ok(text.includes('Threats neutralized · 7'), 'the counter pill must show the live count');
+    assert.ok(text.includes('soft-banned'), 'the copy must describe a soft ban');
+    assert.ok(text.includes('Victus Security'), 'the footer line must be Victus Security');
+    // The public panel must never leak configuration.
+    assert.ok(!text.includes('links'), 'the public panel must not reveal the trigger mode');
+    assert.ok(!text.includes('Log channel'), 'the public panel must not reveal the log channel');
+    assert.ok(!/\d{17,20}/.test(text), 'the public panel must not reveal an ID');
     assert.ok(panel.files.some((file) => file.name.startsWith('victus-banner-')), 'trap panel should attach a banner');
   });
 
@@ -1143,7 +1169,7 @@ async function main() {
     const statusText = textOf(status);
     assert.ok(statusText.includes('Trigger mode'));
     assert.ok(statusText.includes('links'));
-    assert.ok(statusText.includes('Status'));
+    assert.ok(statusText.includes('TRAP STATUS'));
 
     assert.ok(textOf(ui.pingPanel({
       apiLatency: 12,
@@ -1159,10 +1185,10 @@ async function main() {
       guildCount: 1,
       platform: 'linux/x64',
       shardCount: 1,
-    })).includes('Ping'));
+    })).includes('Latency'));
 
-    assert.ok(textOf(ui.helpPanel(fakeClient)).includes('Super Owner'));
-    assert.ok(textOf(ui.serversPanel(fakeClient)).includes('Servers'));
+    assert.ok(textOf(ui.helpPanel(fakeClient)).includes('SUPER OWNER DMS'));
+    assert.ok(textOf(ui.serversPanel(fakeClient)).includes('SERVERS'));
     assert.ok(textOf(ui.permissionPanel({
       guildId: guild.id,
       guildName: 'Test Guild',
@@ -1171,7 +1197,7 @@ async function main() {
       botTopRole: 'Bot',
       issues: [],
       warnings: [],
-    })).includes('Permission check'));
+    })).includes('PERMISSION CHECK'));
     assert.ok(textOf(ui.trapLogPanel({
       guild: { name: 'Test Guild' },
       author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
@@ -1182,7 +1208,7 @@ async function main() {
       unbanned: true,
       unbanError: null,
       dmDelivered: false,
-    })).includes('Security trap'));
+    })).includes('TRAP LOG'));
   });
 
   await check('every panel renders as one valid Components V2 payload', () => {
@@ -1285,6 +1311,26 @@ async function main() {
     // The validator itself must reject a bad payload.
     assert.ok(ui.validatePayload({ components: [], flags: 0 }).length > 0, 'the validator must catch a bad payload');
     assert.ok(ui.validatePayload(ui.message(ui.errorPanel('x'), { ephemeral: true })).length === 0);
+  });
+
+  await check('the interface has no accent colours and no emoji', () => {
+    const roots = ['commands', 'events', 'utils'];
+    const emoji = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{2B50}]/u;
+    const markers = ['setAccentColor', 'accentColor', 'accent_color', 'COLORS['];
+    const walk = (target) => {
+      const full = path.join(ROOT, target);
+      if (fs.statSync(full).isDirectory()) {
+        for (const entry of fs.readdirSync(full)) walk(path.join(target, entry));
+        return;
+      }
+      if (!full.endsWith('.js')) return;
+      const source = fs.readFileSync(full, 'utf8');
+      for (const marker of markers) {
+        assert.ok(!source.includes(marker), `${target} still sets an accent colour (${marker})`);
+      }
+      assert.ok(!emoji.test(source), `${target} still contains emoji in user-facing text`);
+    };
+    for (const root of roots) walk(root);
   });
 
   await check('no legacy embed or content UI is left in the source', () => {

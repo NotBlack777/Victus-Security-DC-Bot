@@ -10,6 +10,8 @@ const { getConfig } = require('./config');
  * has the trap enabled. The application description is patched through
  * PATCH /applications/@me, which is rate limited: updates are coalesced and
  * throttled, and failures are logged without crashing the bot.
+ *
+ * Both use plain words, never emoji, to match the monochrome interface.
  */
 
 const DESCRIPTION_COOLDOWN_MS = 60_000;
@@ -33,27 +35,27 @@ function globalLabel() {
 }
 
 function presenceText(enabled) {
-  return `Security Trap: ${presenceBadge(enabled ? 'ON' : 'OFF')}`;
+  return `Security Trap: ${enabled ? 'ON' : 'OFF'}`;
 }
 
 /** Display label for a presence state reported by applyPresence/readPresence. */
 function presenceBadge(label) {
-  if (label === 'ON') return '🟢 ON';
-  if (label === 'OFF') return '🔴 OFF';
-  return '❔ unknown';
+  if (label === 'ON') return 'ON';
+  if (label === 'OFF') return 'OFF';
+  return 'unknown';
 }
 
 /** One-line result of a description sync, for command replies. */
 function describeSync(result) {
-  if (!result) return '❔ unknown state';
-  if (result.changed) return '✅ updated';
-  if (result.scheduled) return `⏳ queued (cooldown ${Math.ceil((result.waitMs || 0) / 1000)}s)`;
-  if (result.ok) return '✅ already current';
-  return '⚠️ update failed (logged)';
+  if (!result) return 'unknown state';
+  if (result.changed) return 'updated';
+  if (result.scheduled) return `queued (cooldown ${Math.ceil((result.waitMs || 0) / 1000)}s)`;
+  if (result.ok) return 'already current';
+  return 'update failed (logged)';
 }
 
 function desiredDescription(enabled = anyGuildEnabled()) {
-  return `${enabled ? '🟢' : '🔴'} Status: ${enabled ? 'ON' : 'OFF'}`;
+  return `Status: ${enabled ? 'ON' : 'OFF'}`;
 }
 
 /**
@@ -77,9 +79,9 @@ function applyPresence(client, enabled = anyGuildEnabled()) {
 function readPresence(client) {
   const activities = client?.user?.presence?.activities ?? [];
   const activity = activities.find((entry) => entry.type === ActivityType.Custom) ?? activities[0];
-  const text = `${activity?.state ?? ''} ${activity?.name ?? ''}`;
-  if (text.includes('🟢')) return 'ON';
-  if (text.includes('🔴')) return 'OFF';
+  const text = `${activity?.state ?? ''} ${activity?.name ?? ''}`.toUpperCase();
+  if (text.includes('OFF')) return 'OFF';
+  if (text.includes('ON')) return 'ON';
   return 'UNKNOWN';
 }
 
@@ -116,7 +118,7 @@ function clearTimer() {
 }
 
 /**
- * Update the application description ("🟢 Status: ON" / "🔴 Status: OFF").
+ * Update the application description ("Status: ON" / "Status: OFF").
  * @param {import('discord.js').Client} client
  * @param {string} description
  * @param {{ force?: boolean }} options force bypasses the cooldown (but not the "unchanged" check)
