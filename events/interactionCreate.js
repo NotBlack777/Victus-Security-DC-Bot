@@ -97,7 +97,7 @@ async function handleButton(client, interaction) {
   await interaction.deferUpdate();
 
   const result = await presence.syncApplication(client, { force: true });
-  const note = `✅ Presence re-applied. Application description: ${presence.describeSync(result.descriptionResult)}`;
+  const note = `Presence re-applied. Application description: ${presence.describeSync(result.descriptionResult)}`;
 
   const report = await actions.buildStatusReport(client, guild);
   await interaction.editReply(

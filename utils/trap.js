@@ -183,7 +183,7 @@ async function runTrap(client, message) {
   if (banned && !unbanned) {
     console.error(`[trap] LOUD: unban failed for ${author.id} in ${guild.id}: ${unbanError}`);
     await dmSuperOwner(client, ui.message(ui.alertPanel(
-      `🚨 UNBAN FAILED in ${guild.name}`,
+      `Unban failed in ${guild.name}`,
       [
         `Server: **${guild.name}** (\`${guild.id}\`)`,
         `User: ${author.username} (\`${author.id}\`)`,

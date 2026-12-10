@@ -7,6 +7,10 @@
  * runs the same command module as the slash command. A small adapter gives the
  * modules the interaction methods they expect, so there is one implementation
  * per command and no duplicated logic.
+ *
+ * Prefix output is private: every reply goes to the author's DMs. Nothing this
+ * module produces is ever posted in a server channel, including errors and
+ * permission warnings.
  */
 
 const { MessageFlags } = require('discord.js');
@@ -155,6 +159,16 @@ function cleanPayload(payload) {
  */
 function createAdapter(client, message, commandName, options) {
   const state = { sent: null, replied: false };
+
+  const deliver = async (payload) => {
+    try {
+      return await message.author.send(cleanPayload(payload));
+    } catch (err) {
+      console.warn(`[prefix] Could not DM ${message.author.id}: ${err.message}`);
+      return null;
+    }
+  };
+
   const adapter = {
     client,
     commandName,
@@ -176,25 +190,20 @@ function createAdapter(client, message, commandName, options) {
     },
     async deferReply() {
       adapter.deferred = true;
-      await message.channel?.sendTyping?.().catch(() => {});
     },
     async reply(payload) {
       state.replied = true;
-      state.sent = await message.reply(cleanPayload(payload));
+      state.sent = await deliver(payload);
       return state.sent;
     },
     async editReply(payload) {
       state.replied = true;
-      if (state.sent && typeof state.sent.edit === 'function') {
-        state.sent = await state.sent.edit(cleanPayload(payload));
-      } else {
-        state.sent = await message.reply(cleanPayload(payload));
-      }
+      state.sent = await deliver(payload);
       return state.sent;
     },
     async followUp(payload) {
       state.replied = true;
-      return message.channel.send(cleanPayload(payload)).catch(() => null);
+      return deliver(payload);
     },
     async fetchReply() {
       return state.sent;
@@ -205,13 +214,18 @@ function createAdapter(client, message, commandName, options) {
         await state.sent.edit(cleanPayload(payload));
       }
     },
-    async deleteReply() {
-      if (state.sent && typeof state.sent.delete === 'function') {
-        await state.sent.delete().catch(() => {});
-      }
-    },
+    async deleteReply() {},
   };
   return adapter;
+}
+
+/** Send one private panel to the author. Never posts in the server. */
+async function replyPrivate(message, panel) {
+  try {
+    await message.author.send(cleanPayload(ui.message(panel)));
+  } catch (err) {
+    console.warn(`[prefix] Could not DM ${message.author.id}: ${err.message}`);
+  }
 }
 
 /**
@@ -236,9 +250,9 @@ async function handlePrefixMessage(client, message) {
 
   const command = client.commands?.get(name);
   if (!command || typeof command.execute !== 'function') {
-    await message.reply(ui.message(ui.errorPanel(
+    await replyPrivate(message, ui.errorPanel(
       `Unknown command \`${prefix}${name}\`. Use \`/help\` to see every command.`,
-    ))).catch(() => null);
+    ));
     return true;
   }
 
@@ -250,22 +264,22 @@ async function handlePrefixMessage(client, message) {
     const tier = getTier(message.author.id);
     const required = typeof command.required === 'function' ? command.required(adapter) : 'owner';
     if (!hasTier(tier, required)) {
-      await adapter.reply(ui.message(ui.noPermissionPanel()));
+      await replyPrivate(message, ui.noPermissionPanel());
       return true;
     }
 
     const missing = defs.filter((def) => def.required && !options.has(def.name));
     if (missing.length > 0) {
-      await adapter.reply(ui.message(ui.errorPanel(
+      await replyPrivate(message, ui.errorPanel(
         `Usage: \`${usageLine(prefix, meta.name, subcommand, defs)}\``,
-      )));
+      ));
       return true;
     }
 
     if (subcommand === null && Array.isArray(meta.options) && meta.options[0]?.type === SUB_COMMAND) {
-      await adapter.reply(ui.message(ui.errorPanel(
+      await replyPrivate(message, ui.errorPanel(
         `Usage: \`${usageLine(prefix, meta.name, null, meta.options.map((def) => ({ name: def.name, required: true })))}\``,
-      )));
+      ));
       return true;
     }
 
@@ -273,9 +287,9 @@ async function handlePrefixMessage(client, message) {
     return true;
   } catch (err) {
     console.error(`[prefix] !${name} failed: ${err?.stack ?? err}`);
-    await message.reply(ui.message(ui.errorPanel(
+    await replyPrivate(message, ui.errorPanel(
       `The command failed: ${truncate(err.message, 300)}`,
-    ))).catch(() => null);
+    ));
     return true;
   }
 }

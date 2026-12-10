@@ -2,7 +2,7 @@
 
 Anti-spam-bot trap for Discord. Compromised accounts are drawn to channels that real members never post in — this bot uses those channels as traps. Anyone who posts in a **ban channel** without a **whitelisted role** is soft banned: the message and their last 7 days of spam are deleted, they are banned, and they are immediately unbanned.
 
-Built with Node.js and discord.js v14. Every message is written with Discord **Components V2** (containers, sections, text displays, separators, galleries and file components) and its header art is rendered on the fly with `@napi-rs/canvas`. No database, no build step — JSON file persistence, ready for FeatherPanel.
+Built with Node.js and discord.js v14. Every message is written with Discord **Components V2** (containers, sections, text displays, separators, galleries and file components) and its art is rendered on the fly with `@napi-rs/canvas`. The interface is monochrome: no embeds, no accent colours, no emoji. Hierarchy comes from headings, small labels, spacing and separators. No database, no build step — JSON file persistence, ready for FeatherPanel.
 
 ---
 
@@ -11,7 +11,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 - **In-Discord help** — `/help` shows the Components V2 command guide: every command grouped, its usage lines and who can run it. A menu switches group, and `/help command:<name>` shows one command in detail.
 - **One-command setup** — `/setup` whitelists your staff role, adds the trap channel, posts the sticky panel, sets the log channel and arms the trap, then shows a final check. The role, log channel and arming step are optional.
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
-- **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included, and a purge brings it back. During a rapid burst only the newest copy is posted. It shows a live "Caught" counter.
+- **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included, and a purge brings it back. During a rapid burst only the newest copy is posted. It shows a live "Threats neutralized" counter pill.
 - **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
@@ -171,7 +171,7 @@ Every command checks the tier before doing anything.
 
 ## Slash commands
 
-All replies are ephemeral except the public trap panel. Destructive actions require Confirm/Cancel buttons that only the invoking user can press and expire after 30 seconds.
+All replies are private (ephemeral for slash commands, DMs for prefix commands) except the trap panel in a trap channel. The trap panel shows only the warning and the live counter: no setting, channel, role or mode. Destructive actions require Confirm/Cancel buttons that only the invoking user can press and expire after 30 seconds.
 
 | Command | Description |
 | ------- | ----------- |
@@ -212,11 +212,11 @@ Discord shows one command list, and some people prefer typed commands. With a pr
 
 Rules:
 
-- Only members with the needed tier can run a prefix command. Everyone else gets a "No permission." reply.
+- Only members with the needed tier can run a prefix command. Everyone else gets a private "No permission." DM.
 - Mentions and IDs both work: `vg!whitelist add @Staff` and `vg!whitelist add 234567890123456789`.
-- Replies are normal channel messages, not ephemeral. Use slash commands when a reply must stay private.
+- Prefix replies are private: every result, error and permission warning goes to the author's DMs. Nothing is posted in the server channel.
 - A message in a trap channel still triggers the trap. The trap wins over a prefix command there.
-- Unknown prefix commands get an error reply, so a typo is visible.
+- Unknown prefix commands get an error DM, so a typo is visible only to the author.
 
 The prefix is stored per server in `config.json`.
 
@@ -393,7 +393,7 @@ utils/
   prefixCommands.js      text prefix commands (runs the same command modules)
   ui.js                  all Components V2 layouts (trap, status, ping, stats, logs, help)
   help.js               command catalog and grouping for /help
-  theme.js               Victus palette and status accents
+  theme.js               neutral design tokens (paper, ink, muted, hairline)
   banner.js              canvas-rendered banners and status badges
   permissions.js         permission + role hierarchy checks, owner DM reports
   presence.js            presence and application description sync
@@ -419,6 +419,6 @@ scripts/check.js         offline self-check (npm run check)
 npm run check
 ```
 
-Every message the bot sends goes through one shared builder (`ui.basePanel` + `ui.message`) that sets the Components V2 flag, keeps a 3900 character budget so Discord never rejects a long panel, and never adds `content` or `embeds`. `ui.validatePayload` checks a payload against the Components V2 limits, and the self-check runs it on every panel and every command reply.
+Every message the bot sends goes through one shared builder (`ui.basePanel` + `ui.message`) that sets the Components V2 flag, keeps a 3900 character budget so Discord never rejects a long panel, and never adds `content`, `embeds` or an accent colour. `ui.validatePayload` checks a payload against the Components V2 limits, and the self-check runs it on every panel and every command reply. All panels live in `utils/ui.js`, so the design is tweaked in one file.
 
-Runs offline: loads every module, validates command definitions, checks that every panel and every command/DM reply is a valid Components V2 payload, scans for leftover embed or plain-text replies, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the `/help` guide with the group menu and the home button, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.
+Runs offline: loads every module, validates command definitions, checks that every panel and every command/DM reply is a valid Components V2 payload, scans for leftover embed or plain-text replies, accent colours and emoji, checks that the public trap panel hides every setting, checks that prefix replies never reach a channel, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the `/help` guide with the group menu and the home button, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.

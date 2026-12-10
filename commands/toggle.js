@@ -34,7 +34,7 @@ module.exports = {
       `Application description: ${describeSync(result.application?.descriptionResult)}`,
     ];
     if (result.enabled && result.report && (!result.report.ok || result.report.warnings.length > 0)) {
-      lines.push('', '⚠️ A permission report was sent to the Super Owner.');
+      lines.push('', 'A permission report was sent to the Super Owner.');
     }
 
     await interaction.editReply(

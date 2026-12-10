@@ -11,25 +11,25 @@
 const GROUPS = [
   {
     key: 'start',
-    label: '🚀 Start here',
+    label: 'Start here',
     description: 'Configure the bot once, then check that it is healthy.',
     names: ['help', 'setup', 'status', 'ping'],
   },
   {
     key: 'trap',
-    label: '🪤 Trap control',
+    label: 'Trap control',
     description: 'Switch the trap, choose where it watches and see what it caught.',
     names: ['toggle', 'banchannel', 'embed', 'triggermode', 'logchannel', 'stats', 'resetstats'],
   },
   {
     key: 'access',
-    label: '🔐 Access',
+    label: 'Access',
     description: 'Choose who is exempt from the trap and who may run commands.',
     names: ['whitelist', 'owner', 'junior', 'permcheck'],
   },
   {
     key: 'settings',
-    label: '⚙️ Settings',
+    label: 'Settings',
     description: 'Optional per-server settings.',
     names: ['prefix'],
   },

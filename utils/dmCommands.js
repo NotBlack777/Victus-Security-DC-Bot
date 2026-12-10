@@ -189,7 +189,7 @@ async function confirmDM(message, { title, description }) {
     return false;
   }
   if (/^cancel$/i.test(answer.content.trim())) {
-    await replyText(message, '❎ Cancelled. Nothing changed.');
+    await replyText(message, 'Cancelled. Nothing changed.');
     return false;
   }
   return true;
@@ -200,7 +200,7 @@ async function confirmDM(message, { title, description }) {
 /* -------------------------------------------------------------------------- */
 
 async function commandPing(client, message) {
-  const sent = await message.reply(ui.message(ui.notePanel('🏓 Pinging…'))).catch(() => null);
+  const sent = await message.reply(ui.message(ui.notePanel('Checking latency…'))).catch(() => null);
   const apiLatency = sent ? sent.createdTimestamp - message.createdTimestamp : null;
   const data = await collectPingData(client, { apiLatency });
 
@@ -227,7 +227,7 @@ async function commandToggle(client, message, tokens) {
     `Application description: ${presence.describeSync(result.application?.descriptionResult)}`,
   ];
   if (result.enabled && result.report && (!result.report.ok || result.report.warnings.length > 0)) {
-    lines.push('', '⚠️ A permission report was sent to your DMs.');
+    lines.push('', 'A permission report was sent to your DMs.');
   }
 
   await reply(message, ui.successPanel(lines.join('\n'), result.enabled ? 'Trap ON' : 'Trap OFF'));
@@ -565,7 +565,7 @@ async function commandLeave(client, message, tokens) {
 
   try {
     await guild.leave();
-    await replyText(message, `👋 Left **${truncate(guild.name, 60)}** (\`${guild.id}\`).`);
+    await replyText(message, `Left **${truncate(guild.name, 60)}** (\`${guild.id}\`).`);
   } catch (err) {
     await replyText(message, `Failed to leave the server: ${truncate(err.message, 300)}`);
   }

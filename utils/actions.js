@@ -282,7 +282,7 @@ async function embedView(guild) {
     message: [
       `Channel: <#${config.embedChannelId}>`,
       `Message ID: ${config.embedMessageId ? `\`${config.embedMessageId}\`` : '*missing*'}`,
-      `State: ${exists ? '✅ present' : '❌ missing (it will be re-posted when the trap is ON)'}`,
+      `State: ${exists ? 'present' : 'missing (it will be re-posted when the trap is ON)'}`,
       `Sticky: ${config.enabled ? 'active' : 'paused (trap OFF)'}`,
     ].join('\n'),
   };
@@ -435,7 +435,7 @@ async function buildStatusReport(client, guild) {
     enabled: config.enabled,
     expectedPresence,
     actualPresence,
-    presenceIcon: actualPresence === 'ON' ? '🟢' : actualPresence === 'OFF' ? '🔴' : '❔',
+    presenceIcon: actualPresence,
     presenceMatches: actualPresence === expectedPresence,
     description,
     desiredDescription,
