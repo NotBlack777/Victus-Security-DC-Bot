@@ -135,7 +135,7 @@ async function main() {
     });
   }
 
-  const expectedCommands = ['setup', 'whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode'];
+  const expectedCommands = ['help', 'setup', 'whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode'];
   await check('all expected slash commands exist', () => {
     for (const name of expectedCommands) assert.ok(commands.has(name), `missing /${name}`);
     assert.strictEqual(commands.size, expectedCommands.length, 'unexpected extra command');
@@ -287,6 +287,8 @@ async function main() {
       inGuild: () => true,
       isChatInputCommand: () => true,
       isButton: () => false,
+      isStringSelectMenu: () => false,
+      values: [],
       isRepliable: () => true,
       options: {
         getSubcommand: () => subcommand,
@@ -817,6 +819,40 @@ async function main() {
     assert.strictEqual(config.getGuild(guild.id).enabled, false, 'arm:false must leave the trap OFF');
     const secondText = textOf(second[second.length - 1]);
     assert.ok(secondText.includes('➖'), 'a skipped step must show a dash');
+  });
+
+  await check('help lists every command and the group menu switches views', async () => {
+    const overview = await runCommand('help');
+    const overviewText = textOf(overview[overview.length - 1]);
+    assert.ok(overviewText.includes('Command guide'), 'the help panel needs a title');
+    assert.ok(overviewText.includes('/setup'), 'the help panel must list /setup');
+    assert.ok(overviewText.includes('/triggermode'), 'the help panel must list every command');
+    assert.ok(overviewText.includes('Start here'), 'the help panel must group the commands');
+
+    const detail = await runCommand('help', { options: { command: 'setup' } });
+    const detailText = textOf(detail[detail.length - 1]);
+    assert.ok(detailText.includes('/setup'), 'the command panel must name the command');
+    assert.ok(detailText.includes('Usage'), 'the command panel must show the usage');
+    assert.ok(detailText.includes('<trap_channel>'), 'the usage must come from the real options');
+
+    // Picking a group from the menu updates the same message.
+    const select = makeInteraction({ commandName: 'help' });
+    select.interaction.isChatInputCommand = () => false;
+    select.interaction.isStringSelectMenu = () => true;
+    select.interaction.customId = 'help:group';
+    select.interaction.values = ['trap'];
+    await interactionEvent.execute(fakeClient, select.interaction);
+    assert.ok(select.sent.length > 0, 'the group menu did not reply');
+    assert.ok(textOf(select.sent[select.sent.length - 1]).includes('Trap control'));
+
+    // The home button returns to the overview.
+    const home = makeInteraction({ commandName: 'help' });
+    home.interaction.isChatInputCommand = () => false;
+    home.interaction.isButton = () => true;
+    home.interaction.customId = 'help:home';
+    await interactionEvent.execute(fakeClient, home.interaction);
+    assert.ok(home.sent.length > 0, 'the home button did not reply');
+    assert.ok(textOf(home.sent[home.sent.length - 1]).includes('Command guide'));
   });
 
   await check('toggle, status, stats, ping and people commands reply', async () => {

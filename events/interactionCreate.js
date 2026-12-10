@@ -17,6 +17,10 @@ module.exports = {
       }
       if (interaction.isButton()) {
         await handleButton(client, interaction);
+        return;
+      }
+      if (interaction.isStringSelectMenu()) {
+        await handleHelpSelect(client, interaction);
       }
     } catch (err) {
       console.error(`[interaction] ${err?.stack ?? err}`);
@@ -28,7 +32,7 @@ module.exports = {
 async function handleCommand(client, interaction) {
   const command = client.commands.get(interaction.commandName);
   if (!command) {
-    await interaction.reply(ui.message(ui.errorPanel('Unknown command.'), { ephemeral: true })).catch(() => {});
+    await interaction.reply(ui.message(ui.errorPanel('Unknown command. Use `/help` to see every command.'), { ephemeral: true })).catch(() => {});
     return;
   }
 
@@ -47,7 +51,33 @@ async function handleCommand(client, interaction) {
   await command.execute(interaction, { client, tier });
 }
 
+async function handleHelpSelect(client, interaction) {
+  if (interaction.customId !== 'help:group') return;
+
+  const tier = getTier(interaction.user.id);
+  if (!hasTier(tier, 'view')) {
+    await interaction.reply(ui.message(ui.noPermissionPanel(), { ephemeral: true })).catch(() => {});
+    return;
+  }
+
+  const selected = interaction.values?.[0] ?? null;
+  await interaction.deferUpdate();
+  await interaction.editReply(ui.message(ui.helpMenuPanel(client, { selected })))
+    .catch((err) => console.error(`[help] Could not update the help menu: ${err.message}`));
+}
+
 async function handleButton(client, interaction) {
+  if (interaction.customId === 'help:home') {
+    const tier = getTier(interaction.user.id);
+    if (!hasTier(tier, 'view')) {
+      await interaction.reply(ui.message(ui.noPermissionPanel(), { ephemeral: true })).catch(() => {});
+      return;
+    }
+    await interaction.deferUpdate();
+    await interaction.editReply(ui.message(ui.helpMenuPanel(client))).catch(() => {});
+    return;
+  }
+
   if (!interaction.customId.startsWith('status:resync')) return;
 
   const tier = getTier(interaction.user.id);

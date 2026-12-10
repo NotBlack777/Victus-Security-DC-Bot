@@ -28,12 +28,15 @@ const {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
   SeparatorSpacingSize,
   MessageFlags,
   AttachmentBuilder,
 } = require('discord.js');
 
 const { COLORS } = require('./theme');
+const { buildCatalog } = require('./help');
 const { renderBanner, renderBadge } = require('./banner');
 const { truncate, discordTimestamp, formatDuration, formatBytes } = require('./format');
 
@@ -498,12 +501,125 @@ function statsPanel(report) {
   });
 }
 
+/* -------------------------------------------------------------------------- */
+/* Help menu                                                                   */
+/* -------------------------------------------------------------------------- */
+
+/** The group selector shared by every help panel. */
+function helpRow(groups, selected = null, { home = false } = {}) {
+  const choices = groups
+    .filter((group) => group.commands.length > 0)
+    .slice(0, 25)
+    .map((group) => new StringSelectMenuOptionBuilder()
+      .setLabel(group.label)
+      .setValue(group.key)
+      .setDescription(truncate(`${group.commands.length} command${group.commands.length === 1 ? '' : 's'}`, 100))
+      .setDefault(group.key === selected));
+
+  const row = new ActionRowBuilder().addComponents(
+    new StringSelectMenuBuilder()
+      .setCustomId('help:group')
+      .setPlaceholder('Choose a group')
+      .addOptions(...choices),
+  );
+
+  if (home) {
+    row.addComponents(button({ customId: 'help:home', label: 'All commands', emoji: '🏠' }));
+  }
+  return row;
+}
+
+/**
+ * The `/help` overview, or one group in detail when `selected` is given.
+ * @param {import('discord.js').Client} client
+ * @param {{ selected?: string|null }} [options]
+ */
+function helpMenuPanel(client, { selected = null } = {}) {
+  const { groups, total } = buildCatalog(client);
+  const group = selected ? groups.find((item) => item.key === selected) : null;
+
+  if (group && group.commands.length > 0) {
+    const body = group.commands.map((entry) => ({
+      label: `/${entry.name}`,
+      value: [
+        entry.description,
+        ...entry.usage.map((line) => `\`${line}\``),
+        `-# ${entry.access}`,
+      ].join('\n'),
+    }));
+    body.push({ row: helpRow(groups, group.key, { home: true }) });
+
+    return basePanel({
+      accent: 'brand',
+      banner: 'brand',
+      badge: 'brand',
+      title: group.label,
+      description: group.description,
+      body,
+      footer: `${FOOTER} • ${total} commands • the menu switches group`,
+    });
+  }
+
+  const body = groups
+    .filter((item) => item.commands.length > 0)
+    .map((item) => ({
+      label: item.label,
+      value: item.commands.map((entry) => `\`/${entry.name}\` — ${truncate(entry.description, 120)}`).join('\n'),
+    }));
+
+  body.push({
+    label: 'Super Owner DMs',
+    value: 'Every command above also works from a DM with the `!` prefix, for example `!status` or `!toggle on`.',
+  });
+  body.push({ row: helpRow(groups) });
+
+  return basePanel({
+    accent: 'brand',
+    banner: 'brand',
+    badge: 'brand',
+    title: '🤖 Command guide',
+    description: 'Pick a group for every usage line, or run `/help command:<name>` for one command.',
+    body,
+    footer: `${FOOTER} • ${total} commands`,
+  });
+}
+
+/**
+ * One command in detail, used by `/help command:<name>`.
+ * @param {import('discord.js').Client} client
+ * @param {string} name
+ */
+function helpCommandPanel(client, name) {
+  const { groups, entries } = buildCatalog(client);
+  const entry = entries.find((item) => item.name === name);
+  if (!entry) {
+    return errorPanel(`There is no command named \`${name}\`. Run \`/help\` to see every command.`, 'Unknown command');
+  }
+
+  const group = groups.find((item) => item.key === entry.group);
+  return basePanel({
+    accent: 'brand',
+    banner: 'brand',
+    badge: 'brand',
+    title: `/${entry.name}`,
+    description: entry.description,
+    body: [
+      { label: 'Usage', value: entry.usage.map((line) => `\`${line}\``).join('\n') },
+      { label: 'Who can run it', value: entry.access },
+      { label: 'Group', value: group ? group.label : 'Other' },
+      { row: helpRow(groups, entry.group, { home: true }) },
+    ],
+    footer: `${FOOTER} • /help for the full list`,
+  });
+}
+
 function helpPanel(client) {
   return basePanel({
     accent: 'brand',
     banner: 'brand',
+    badge: 'brand',
     title: '🤖 Super Owner DM commands',
-    description: 'All commands use the `!` prefix. Commands that act on a server accept an optional trailing `[guildId]`; if the bot is in one server it is used automatically.',
+    description: 'All commands use the `!` prefix. Commands that act on a server accept an optional trailing `[guildId]`; if the bot is in one server it is used automatically. In a server, `/help` opens the interactive command guide.',
     body: [
       {
         label: 'General',
@@ -692,6 +808,9 @@ module.exports = {
   pingPanel,
   setupPanel,
   statsPanel,
+  helpRow,
+  helpMenuPanel,
+  helpCommandPanel,
   helpPanel,
   serversPanel,
   trapLogPanel,

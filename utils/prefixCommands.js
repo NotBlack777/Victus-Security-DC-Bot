@@ -237,7 +237,7 @@ async function handlePrefixMessage(client, message) {
   const command = client.commands?.get(name);
   if (!command || typeof command.execute !== 'function') {
     await message.reply(ui.message(ui.errorPanel(
-      `Unknown command \`${prefix}${name}\`. Check the list of commands in the README, or use the slash commands.`,
+      `Unknown command \`${prefix}${name}\`. Use \`/help\` to see every command.`,
     ))).catch(() => null);
     return true;
   }

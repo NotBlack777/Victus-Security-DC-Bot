@@ -8,6 +8,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 
 ## What it does
 
+- **In-Discord help** — `/help` shows the Components V2 command guide: every command grouped, its usage lines and who can run it. A menu switches group, and `/help command:<name>` shows one command in detail.
 - **One-command setup** — `/setup` whitelists your staff role, adds the trap channel, posts the sticky panel, sets the log channel and arms the trap, then shows a final check. The role, log channel and arming step are optional.
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
 - **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included, and a purge brings it back. During a rapid burst only the newest copy is posted. It shows a live "Caught" counter.
@@ -164,6 +165,7 @@ All replies are ephemeral except the public trap panel. Destructive actions requ
 
 | Command | Description |
 | ------- | ----------- |
+| `/help [command]` | Command guide with usage lines and access per command. Pick a group from the menu, or name one command |
 | `/setup <trap_channel> [staff_role] [log_channel] [arm]` | Run the five setup steps in one command and show a final check. `staff_role` and `log_channel` are optional; `arm` defaults to true |
 | `/whitelist add <role>` | Whitelist a role (no duplicates; deleted roles auto-cleaned) |
 | `/whitelist remove <role>` | Remove a whitelisted role; confirm required before clearing the last one |
@@ -368,7 +370,7 @@ The bot needs no inbound ports and opens no web server.
 
 ```
 index.js                 entry point, intents/partials, module loading, login, failsafes
-commands/                slash commands (setup, whitelist, banchannel, embed, toggle,
+commands/                slash commands (help, setup, whitelist, banchannel, embed, toggle,
                          status, ping, stats, resetstats, prefix, logchannel, owner,
                          junior, permcheck, triggermode)
 events/                  ready, interactionCreate, messageCreate, guildCreate,
@@ -379,6 +381,7 @@ utils/
   dmCommands.js          Super Owner DM command handler
   prefixCommands.js      text prefix commands (runs the same command modules)
   ui.js                  all Components V2 layouts (trap, status, ping, stats, logs, help)
+  help.js               command catalog and grouping for /help
   theme.js               Victus palette and status accents
   banner.js              canvas-rendered banners and status badges
   permissions.js         permission + role hierarchy checks, owner DM reports
@@ -405,4 +408,4 @@ scripts/check.js         offline self-check (npm run check)
 npm run check
 ```
 
-Runs offline: loads every module, validates command definitions, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.
+Runs offline: loads every module, validates command definitions, exercises config persistence and corruption handling, whitelist/ban channel/log channel actions, counters and the counter reset, prefix set/view/remove and a prefix message through the command adapter, the `/setup` wizard with and without the optional steps, the `/help` guide with the group menu and the home button, the full missing-permission-safe soft ban path against mocks, tier resolution, embed rendering, the sticky reposts and the serial queue. No Discord token is required.
