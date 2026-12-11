@@ -99,7 +99,7 @@ module.exports = {
   async execute(interaction) {
     try {
       if (!isAuthorized(interaction)) {
-        await privateReply(interaction, ui.noPermissionPanel());
+        await privateReply(interaction, ui.automodErrorPanel('You need Manage Server or Administrator permission to configure AutoMod.', 'Permission denied'));
         return;
       }
 
@@ -112,12 +112,16 @@ module.exports = {
       if (group === 'words') {
         if (subcommand === 'add' || subcommand === 'remove') {
           const result = await automod.changeWord(guild.id, interaction.options.getString('word', true), subcommand === 'remove');
-          await privateReply(interaction, ui.resultPanel(result));
+          await privateReply(interaction, ui.automodResultPanel(result));
           return;
         }
         if (subcommand === 'list') {
           const words = automodConfig.modules.bad_words.words;
-          await privateReply(interaction, ui.infoPanel('Bad-word list', words.length ? words.map((word) => `• \`${word}\``).join('\n') : 'No words are configured.'));
+          await privateReply(interaction, ui.automodInfoPanel(
+            'Bad-word list',
+            `${words.length} configured word(s).`,
+            words.length ? words.map((word) => ui.field('Word', word)) : ['No words are configured.'],
+          ));
           return;
         }
         const words = automodConfig.modules.bad_words.words;
@@ -126,23 +130,28 @@ module.exports = {
           description: `This permanently removes all ${words.length} configured word(s).`,
           confirmLabel: 'Clear word list',
           confirmStyle: ButtonStyle.Secondary,
+          automodCard: true,
         });
         if (!confirmed) return;
         const count = await automod.clearWords(guild.id);
-        await interaction.editReply(ui.message(ui.successPanel(`Cleared ${count} configured word(s).`)));
+        await interaction.editReply(ui.message(ui.automodSuccessPanel(`Cleared ${count} configured word(s).`)));
         return;
       }
 
       if (group === 'domains') {
         if (subcommand === 'list') {
           const domains = automodConfig.allowedDomains;
-          await privateReply(interaction, ui.infoPanel('Allowed domains', domains.length ? domains.map((domain) => `• \`${domain}\``).join('\n') : 'No domains are allowed yet.'));
+          await privateReply(interaction, ui.automodInfoPanel(
+            'Allowed domains',
+            `${domains.length} allowed domain(s).`,
+            domains.length ? domains.map((domain) => ui.field('Domain', domain)) : ['No domains are allowed yet.'],
+          ));
           return;
         }
         const result = subcommand === 'add'
           ? await automod.addDomain(guild.id, interaction.options.getString('domain', true))
           : await automod.removeDomain(guild.id, interaction.options.getString('domain', true));
-        await privateReply(interaction, ui.resultPanel(result));
+        await privateReply(interaction, ui.automodResultPanel(result));
         return;
       }
 
@@ -153,7 +162,16 @@ module.exports = {
           const lines = strikes.length
             ? strikes.map((strike, index) => `${index + 1}. ${strike.module} · <t:${Math.floor(strike.at / 1000)}:R>`).join('\n')
             : 'No active strikes.';
-          await privateReply(interaction, ui.infoPanel(`Strikes · ${target.username}`, `${strikes.length} active strike(s), expiring after ${automodConfig.strikeExpiryHours} hour(s).\n\n${lines}`));
+          await privateReply(interaction, ui.automodInfoPanel(
+            `Strikes · ${target.username}`,
+            `${strikes.length} active strike(s), expiring after ${automodConfig.strikeExpiryHours} hour(s).`,
+            strikes.length
+              ? strikes.map((strike, index) => ui.field(
+                `Strike ${index + 1}`,
+                `${strike.module} · <t:${Math.floor(strike.at / 1000)}:R>`,
+              ))
+              : [lines],
+          ));
           return;
         }
         const confirmed = await confirmPrompt(interaction, {
@@ -161,21 +179,23 @@ module.exports = {
           description: 'This permanently resets the selected member’s strike record.',
           confirmLabel: 'Clear strikes',
           confirmStyle: ButtonStyle.Secondary,
+          automodCard: true,
         });
         if (!confirmed) return;
         await automod.clearStrikes(guild.id, target.id);
-        await interaction.editReply(ui.message(ui.successPanel(`Cleared ${target.username}'s strike record.`)));
+        await interaction.editReply(ui.message(ui.automodSuccessPanel(`Cleared ${target.username}'s strike record.`)));
         return;
       }
 
       if (subcommand === 'status') {
         const rows = MODULES.map(([name, label]) => {
           const module = automodConfig.modules[name];
-          return `${label}: ${module.enabled ? 'ON' : 'OFF'} · action \`${module.action}\` · ${automodConfig.stats.actionedByModule[name]} actioned`;
+          return ui.field(label, `${module.enabled ? 'ON' : 'OFF'} · action ${module.action} · ${automodConfig.stats.actionedByModule[name]} actioned`);
         });
-        await privateReply(interaction, ui.infoPanel(
+        await privateReply(interaction, ui.automodInfoPanel(
           `AutoMod · ${automodConfig.enabled ? 'ON' : 'OFF'}`,
-          `Master switch: **${automodConfig.enabled ? 'ON' : 'OFF'}**\n\n${rows.join('\n')}`,
+          `Master switch: ${automodConfig.enabled ? 'ON' : 'OFF'}.`,
+          rows,
         ));
         return;
       }
@@ -185,14 +205,14 @@ module.exports = {
         const enabled = interaction.options.getString('state', true) === 'on';
         if (name === 'all') {
           await automod.setEnabled(guild.id, enabled, interaction.client);
-          await privateReply(interaction, ui.successPanel(`AutoMod master switch is now ${enabled ? 'ON' : 'OFF'}.`, 'AutoMod updated'));
+          await privateReply(interaction, ui.automodSuccessPanel(`AutoMod master switch is now ${enabled ? 'ON' : 'OFF'}.`, 'AutoMod updated'));
           return;
         }
         if (!await automod.setModuleEnabled(guild.id, name, enabled)) {
-          await privateReply(interaction, ui.errorPanel('Could not save this module state to persistent config.'));
+          await privateReply(interaction, ui.automodErrorPanel('Could not save this module state to persistent config.'));
           return;
         }
-        await privateReply(interaction, ui.successPanel(`${automod.LABELS[name]} is now ${enabled ? 'ON' : 'OFF'}.`, 'Module updated'));
+        await privateReply(interaction, ui.automodSuccessPanel(`${automod.LABELS[name]} is now ${enabled ? 'ON' : 'OFF'}.`, 'Module updated'));
         return;
       }
 
@@ -202,11 +222,11 @@ module.exports = {
         const value = interaction.options.getString('value');
         if (setting || value) {
           if (!setting || value === null) {
-            await privateReply(interaction, ui.errorPanel('Provide both `setting` and `value`.'));
+            await privateReply(interaction, ui.automodErrorPanel('Provide both `setting` and `value`.'));
             return;
           }
           const result = await automod.setModuleSetting(guild.id, name, setting, value);
-          await privateReply(interaction, ui.resultPanel(result));
+          await privateReply(interaction, ui.automodResultPanel(result));
           return;
         }
         await privateReply(interaction, ui.automodPanel(
@@ -222,17 +242,17 @@ module.exports = {
       if (subcommand === 'logs') {
         const channel = interaction.options.getChannel('channel', true);
         if (!channel.isTextBased?.()) {
-          await privateReply(interaction, ui.errorPanel('Choose a text-based channel.'));
+          await privateReply(interaction, ui.automodErrorPanel('Choose a text-based channel.'));
           return;
         }
         config.logChannelId = channel.id;
         touch(config);
         if (!await save()) throw new Error('The log channel could not be saved.');
-        await privateReply(interaction, ui.successPanel(`AutoMod action logs will use <#${channel.id}>. Trap logs continue to use this same channel.`));
+        await privateReply(interaction, ui.automodSuccessPanel(`AutoMod action logs will use <#${channel.id}>. Trap logs continue to use this same channel.`));
       }
     } catch (err) {
       console.error(`[automod command] ${err?.stack ?? err}`);
-      const panel = ui.errorPanel('AutoMod command failed. Details were recorded in the bot log.');
+      const panel = ui.automodErrorPanel('AutoMod command failed. Details were recorded in the bot log.');
       if (interaction.replied || interaction.deferred) await interaction.followUp(ui.message(panel, { ephemeral: true })).catch(() => {});
       else await privateReply(interaction, panel).catch(() => {});
     }

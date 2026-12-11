@@ -21,13 +21,17 @@ async function confirmPrompt(interaction, {
   description,
   confirmLabel = 'Confirm',
   confirmStyle = ButtonStyle.Danger,
+  automodCard = false,
 }) {
   const row = ui.buttonRow([
     ui.button({ customId: 'confirm:yes', label: confirmLabel, style: confirmStyle }),
     ui.button({ customId: 'confirm:no', label: 'Cancel', style: ButtonStyle.Secondary }),
   ]);
 
-  await interaction.reply(ui.message(ui.confirmPanel(title, description, row, true), { ephemeral: true }));
+  const prompt = automodCard
+    ? ui.automodConfirmPanel(title, description, row)
+    : ui.confirmPanel(title, description, row, true);
+  await interaction.reply(ui.message(prompt, { ephemeral: true }));
 
   const message = await interaction.fetchReply().catch(() => null);
   if (!message) return false;
@@ -41,16 +45,25 @@ async function confirmPrompt(interaction, {
     .catch(() => null);
 
   if (!component) {
-    await interaction.editReply(ui.message(ui.expiredPanel())).catch(() => {});
+    const panel = automodCard
+      ? ui.automodCardPanel({ title: 'Confirmation expired', description: 'No changes were made.', mark: 'warning' })
+      : ui.expiredPanel();
+    await interaction.editReply(ui.message(panel)).catch(() => {});
     return false;
   }
 
   if (component.customId === 'confirm:no') {
-    await component.update(ui.message(ui.cancelledPanel())).catch(() => {});
+    const panel = automodCard
+      ? ui.automodCardPanel({ title: 'Cancelled', description: 'No changes were made.', mark: 'warning' })
+      : ui.cancelledPanel();
+    await component.update(ui.message(panel)).catch(() => {});
     return false;
   }
 
-  await component.update(ui.message(ui.confirmPanel('Confirmed', 'Applying the change…', null, true))).catch(() => {});
+  const panel = automodCard
+    ? ui.automodCardPanel({ title: 'Confirmed', description: 'Applying the change…', mark: 'success' })
+    : ui.confirmPanel('Confirmed', 'Applying the change…', null, true);
+  await component.update(ui.message(panel)).catch(() => {});
   return true;
 }
 

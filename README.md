@@ -8,7 +8,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 
 ## What it does
 
-- **Image panels** — `/ping`, `/status`, `/stats`, `!servers` and `/permcheck` render one PNG card: a square mark, an eyebrow, the title, label/value rows and a row of pills. The card is a real image the bot draws, so it looks the same on every phone and desktop.
+- **Image panels** — `/ping`, `/status`, `/stats`, `/automod`, `!servers` and `/permcheck` render one PNG card: a square mark, an eyebrow, the title, label/value rows and a row of pills. The card is a real image the bot draws, so it looks the same on every phone and desktop.
 - **In-Discord help** — `/help` shows the Components V2 command guide: every command grouped, its usage lines and who can run it. A menu switches group, and `/help command:<name>` shows one command in detail.
 - **One-command setup** — `/setup` whitelists your staff role, adds the trap channel, posts the sticky panel, sets the log channel and arms the trap, then shows a final check. The role, log channel and arming step are optional.
 - **Trap channels** — multiple ban channels; any message there from a member without a whitelisted role triggers a soft ban.
@@ -27,7 +27,7 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 
 ## AutoMod
 
-AutoMod is disabled by default and does not change the existing trap configuration. Use `/automod status`, `/automod toggle`, and `/automod config` from a server; all configuration replies are private. `vg!automod ...` uses the same command options and sends its panels to your DMs. The config panel has per-module buttons and a selector. The existing whitelisted roles are exempt globally; each module can also have its own exempt channels and roles.
+AutoMod is disabled by default and does not change the existing trap configuration. Use `/automod status`, `/automod toggle`, and `/automod config` from a server; all configuration replies are private and use custom canvas image cards, with a text-only fallback if rendering is unavailable. `vg!automod ...` uses the same command options and sends its panels to your DMs. The config panel has per-module buttons and a selector. The existing whitelisted roles are exempt globally; each module can also have its own exempt channels and roles.
 
 The module configuration accepts settings by name and value, for example `/automod config module:anti_spam setting:messages value:5`, or `vg!automod config anti_spam messages 5`. Supported settings include `action`, `durationMinutes`, `exemptChannel`, `removeExemptChannel`, `exemptRole`, and `removeExemptRole`; module-specific thresholds are listed by the command response. Configure strike expiry and escalation with `strikeExpiryHours` and `strikeThresholds` (`3:timeout:10,5:softban:60`). Link allowlist operations are under `/automod domains`; custom patterns under `/automod words`. Raid lockdown/slowmode and new-account age are configured under the `raid` module, which remains off until enabled.
 

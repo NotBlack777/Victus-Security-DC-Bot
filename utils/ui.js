@@ -57,6 +57,7 @@ const IS_V2 = MessageFlags.IsComponentsV2;
 const MAX_COMPONENTS = 40;
 const TEXT_LIMIT = 4000;
 const TEXT_BUDGET = 3900;
+const MAX_AUTOMOD_CARD_ROWS = 80;
 
 // Component types Discord accepts at the top level of a V2 message.
 const TOP_LEVEL_TYPES = new Set([1, 9, 10, 12, 13, 14, 17]);
@@ -509,6 +510,62 @@ function warningPanel(description, title = 'Heads up') {
 
 function infoPanel(title, description, body = []) {
   return basePanel({ badge: 'info', title, description, body });
+}
+
+function automodCardPanel({ title, description = '', body = [], mark = 'info', actions = [] }) {
+  const rows = body
+    .filter((entry) => typeof entry === 'string' || (entry && typeof entry === 'object' && 'label' in entry && 'value' in entry))
+    .slice(0, MAX_AUTOMOD_CARD_ROWS)
+    .map((entry) => (typeof entry === 'string'
+      ? { label: 'Details', value: plainText(entry) }
+      : { label: plainText(entry.label, 120), value: plainText(entry.value) }));
+
+  const omittedRows = body.filter((entry) => typeof entry === 'string' || (entry && typeof entry === 'object' && 'label' in entry && 'value' in entry)).length - rows.length;
+  if (omittedRows > 0) rows.push({ label: 'More', value: `${omittedRows} additional item(s) omitted from this image.` });
+
+  return cardPanel({
+    card: {
+      eyebrow: 'VICTUS GUARD · AUTOMOD',
+      title: plainText(title, 180),
+      subtitle: plainText(description, 450),
+      rows,
+      mark,
+    },
+    actions,
+    fallback: () => basePanel({
+      eyebrow: 'Victus Guard · AutoMod',
+      title,
+      description,
+      body,
+    }),
+  });
+}
+
+function automodInfoPanel(title, description, body = []) {
+  return automodCardPanel({ title, description, body });
+}
+
+function automodSuccessPanel(description, title = 'Done') {
+  return automodCardPanel({ title, description, mark: 'success' });
+}
+
+function automodErrorPanel(description, title = 'That did not work') {
+  return automodCardPanel({ title, description, mark: 'danger' });
+}
+
+function automodResultPanel(result) {
+  return result?.ok
+    ? automodSuccessPanel(result.message)
+    : automodErrorPanel(result?.message ?? 'The action failed.');
+}
+
+function automodConfirmPanel(title, description, row, mark = 'warning') {
+  return automodCardPanel({
+    title,
+    description,
+    mark,
+    actions: row ? [row] : [],
+  });
 }
 
 /**
@@ -1408,22 +1465,21 @@ function automodPanel(config, guildId, userId, selected = 'anti_spam', { showExe
       }),
     ]),
   });
-  const values = Object.entries(active)
+  const settings = Object.entries(active)
     .filter(([key]) => !['enabled', 'exemptChannels', 'exemptRoles', 'words'].includes(key))
-    .map(([key, value]) => `${key}: \`${String(value)}\``);
-  values.push(`Action: \`${active.action}\``);
-  values.push(`Exempt channels: ${active.exemptChannels.length ? active.exemptChannels.map((id) => `<#${id}>`).join(', ') : 'none'}`);
-  values.push(`Exempt roles: ${active.exemptRoles.length ? active.exemptRoles.map((id) => `<@&${id}>`).join(', ') : 'none'}`);
-  if (selected === 'bad_words') values.push(`Configured words: ${active.words.length}`);
-  if (selected === 'anti_link') values.push(`Allowed domains: ${config.allowedDomains.length}`);
+    .map(([key, value]) => field(key, String(value)));
+  settings.push(field('Action', active.action));
+  settings.push(field('Exempt channels', active.exemptChannels.length ? active.exemptChannels.map((id) => `<#${id}>`).join(', ') : 'none'));
+  settings.push(field('Exempt roles', active.exemptRoles.length ? active.exemptRoles.map((id) => `<@&${id}>`).join(', ') : 'none'));
+  if (selected === 'bad_words') settings.push(field('Configured words', String(active.words.length)));
+  if (selected === 'anti_link') settings.push(field('Allowed domains', String(config.allowedDomains.length)));
 
-  const overview = basePanel({
-    eyebrow: 'Victus Guard · AutoMod',
+  const overview = automodCardPanel({
     title: 'Control panel',
     description: `Master switch: **${config.enabled ? 'ON' : 'OFF'}**. Select a module to inspect it; the module buttons toggle each independently.`,
     body: [
       field('Selected module', `${moduleNames.find(([name]) => name === selected)?.[1] || selected} · ${active.enabled ? 'ON' : 'OFF'}`),
-      field('Configuration', values.join('\n')),
+      ...settings,
       field('Controls', 'Use the punishment selector, exemption selectors, or “Tune settings” to adjust thresholds and lists without running a text command.'),
     ],
   });
@@ -1485,6 +1541,12 @@ module.exports = {
   errorPanel,
   warningPanel,
   infoPanel,
+  automodCardPanel,
+  automodInfoPanel,
+  automodSuccessPanel,
+  automodErrorPanel,
+  automodResultPanel,
+  automodConfirmPanel,
   notePanel,
   confirmPanel,
   cancelledPanel,
