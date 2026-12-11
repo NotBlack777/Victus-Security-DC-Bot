@@ -27,7 +27,9 @@ const state = {
 
 function anyGuildEnabled() {
   const config = getConfig();
-  return Object.values(config.guilds || {}).some((guild) => guild && guild.enabled === true);
+  return Object.values(config.guilds || {}).some((guild) => guild && (
+    guild.enabled === true || guild.automod?.enabled === true
+  ));
 }
 
 function globalLabel() {
@@ -35,7 +37,7 @@ function globalLabel() {
 }
 
 function presenceText(enabled) {
-  return `Security Trap: ${enabled ? 'ON' : 'OFF'}`;
+  return `Victus Security: ${enabled ? 'ON' : 'OFF'}`;
 }
 
 /** Display label for a presence state reported by applyPresence/readPresence. */

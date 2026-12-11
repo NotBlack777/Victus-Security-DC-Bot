@@ -6,6 +6,7 @@ const { handlePrefixMessage } = require('../utils/prefixCommands');
 const { queueTrapMessage } = require('../utils/trap');
 const { scheduleSticky } = require('../utils/sticky');
 const { getGuild } = require('../utils/config');
+const automod = require('../utils/automod');
 
 module.exports = {
   name: Events.MessageCreate,
@@ -40,6 +41,7 @@ module.exports = {
 
       await stickyPromise;
 
+      void automod.handleMessage(message);
       await handlePrefixMessage(client, message);
     } catch (err) {
       console.error(`[messageCreate] ${err?.stack ?? err}`);

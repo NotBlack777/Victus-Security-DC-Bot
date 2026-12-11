@@ -15,12 +15,23 @@ Built with Node.js and discord.js v14. Every message is written with Discord **C
 - **Sticky warning panel** — a distinct Components V2 panel with a rendered banner sits at the bottom of the trap channel. A new message deletes it and posts a fresh copy at once (no timer), trap channels included, and a purge brings it back. During a rapid burst only the newest copy is posted. It shows a live "Threats neutralized" counter pill.
 - **Trigger modes** — choose what counts as a trap message: every message, links only, images only, or links and images.
 - **Soft bans** — DM the user first with recovery steps, ban with `deleteMessageSeconds = 604800` (wipes 7 days of spam server-wide), then unban with up to 3 retries.
+- **AutoMod** — independent, off-by-default anti-spam, links, custom bad words, caps, emoji, zalgo, mentions, scam and optional anti-raid modules, with strike escalation, exemptions, Components V2 controls, logs and per-module stats.
 - **Raid-safe queue** — catches are processed sequentially with a small delay so hundreds of bots do not exhaust the REST rate limits.
 - **Tiered permissions** — Super Owner, Added Owners, Junior Admins (view-only) and everyone else (no access). Every command checks the tier first.
 - **Super Owner DM control** — full `!` command set in DMs, no server channel needed.
 - **Prefix commands** — set a text prefix per server (for example `vg!`) and run any command as `vg!status`, `vg!toggle on`, and so on.
 - **Presence + application status** — the bot's custom status and application description always show `🟢 ON` / `🔴 OFF`, re-applied on startup, reconnect and toggle.
 - **Self-healing config** — atomic writes, automatic backup, corruption recovery, deleted roles/channels cleaned up automatically.
+
+---
+
+## AutoMod
+
+AutoMod is disabled by default and does not change the existing trap configuration. Use `/automod status`, `/automod toggle`, and `/automod config` from a server; all configuration replies are private. `vg!automod ...` uses the same command options and sends its panels to your DMs. The config panel has per-module buttons and a selector. The existing whitelisted roles are exempt globally; each module can also have its own exempt channels and roles.
+
+The module configuration accepts settings by name and value, for example `/automod config module:anti_spam setting:messages value:5`, or `vg!automod config anti_spam messages 5`. Supported settings include `action`, `durationMinutes`, `exemptChannel`, `removeExemptChannel`, `exemptRole`, and `removeExemptRole`; module-specific thresholds are listed by the command response. Configure strike expiry and escalation with `strikeExpiryHours` and `strikeThresholds` (`3:timeout:10,5:softban:60`). Link allowlist operations are under `/automod domains`; custom patterns under `/automod words`. Raid lockdown/slowmode and new-account age are configured under the `raid` module, which remains off until enabled.
+
+The bot needs the **Server Members** and **Message Content** privileged intents. Grant only the moderation permissions for enabled actions: **Manage Messages** to delete, **Moderate Members** to timeout, **Kick Members** to kick, **Ban Members** for bans/7-day soft bans, and **Manage Channels** for raid slowmode. Raid lockdown also needs **Manage Roles** to edit channel permission overwrites. It needs **View Channel** and **Send Messages** in the configured log channel. Role hierarchy is checked before moderation actions; the server owner, Super Owner and members at/above the bot are never actioned.
 
 ---
 

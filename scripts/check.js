@@ -29,6 +29,7 @@ const ui = require('../utils/ui');
 const presenceUtil = require('../utils/presence');
 const actions = require('../utils/actions');
 const { SerialQueue } = require('../utils/queue');
+const automod = require('../utils/automod');
 const { getTier, hasTier } = require('../utils/tiers');
 const { runTrap, queueTrapMessage, messageMatchesTrigger } = require('../utils/trap');
 const { handleDirectMessage } = require('../utils/dmCommands');
@@ -159,7 +160,7 @@ async function main() {
     });
   }
 
-  const expectedCommands = ['help', 'setup', 'whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode'];
+  const expectedCommands = ['help', 'setup', 'whitelist', 'banchannel', 'embed', 'toggle', 'status', 'ping', 'stats', 'resetstats', 'prefix', 'logchannel', 'owner', 'junior', 'permcheck', 'triggermode', 'automod'];
   await check('all expected slash commands exist', () => {
     for (const name of expectedCommands) assert.ok(commands.has(name), `missing /${name}`);
     assert.strictEqual(commands.size, expectedCommands.length, 'unexpected extra command');
@@ -188,6 +189,8 @@ async function main() {
     assert.strictEqual(guildConfig.embedMessageId, null);
     assert.strictEqual(guildConfig.triggerMode, 'all');
     assert.strictEqual(guildConfig.prefix, null);
+    assert.strictEqual(guildConfig.automod.enabled, false);
+    assert.strictEqual(guildConfig.automod.modules.anti_spam.enabled, false);
   });
 
   await check('corrupt config normalizes to safe defaults', () => {
@@ -220,6 +223,130 @@ async function main() {
     assert.strictEqual(normalized.guilds['111111111111111111'].triggerMode, 'links');
     assert.strictEqual(normalized.guilds['222222222222222222'].triggerMode, 'media');
     assert.strictEqual(normalized.guilds['333333333333333333'].triggerMode, 'all');
+  });
+
+  await check('AutoMod config persists safe module defaults and validates strikes', () => {
+    const normalized = config.normalizeConfig({
+      guilds: {
+        '111111111111111111': {
+          automod: {
+            enabled: true,
+            modules: { anti_spam: { enabled: true, messages: 999999, action: 'invalid' } },
+            allowedDomains: ['Example.com', 'invalid domain'],
+            strikeThresholds: [{ count: 3, action: 'timeout', durationMinutes: 30 }],
+            strikes: { '222222222222222222': [{ at: Date.now(), module: 'anti_spam' }] },
+            stats: { actionedByModule: { anti_spam: 4 } },
+            raidResponse: {
+              action: 'lockdown',
+              expiresAt: Date.now() + 60_000,
+              channels: [{ channelId: '333333333333333333', allow: '1', deny: '2', existed: true }],
+            },
+          },
+        },
+      },
+    }).guilds['111111111111111111'].automod;
+    assert.strictEqual(normalized.enabled, true);
+    assert.strictEqual(normalized.modules.anti_spam.messages, 100);
+    assert.strictEqual(normalized.modules.anti_spam.action, 'delete');
+    assert.deepStrictEqual(normalized.allowedDomains, ['example.com']);
+    assert.strictEqual(normalized.strikeThresholds[0].durationMinutes, 30);
+    assert.strictEqual(normalized.strikes['222222222222222222'].length, 1);
+    assert.strictEqual(normalized.stats.actionedByModule.anti_spam, 4);
+    assert.strictEqual(normalized.raidResponse.channels[0].deny, '2');
+  });
+
+  await check('AutoMod detects bypassed words and only allows configured domains', () => {
+    const guildConfig = config.getGuild('111111111111111111');
+    const anti = guildConfig.automod;
+    const previous = JSON.parse(JSON.stringify(anti));
+    try {
+      anti.enabled = true;
+      anti.modules.bad_words.enabled = true;
+      anti.modules.bad_words.words = ['test*'];
+      anti.modules.anti_link.enabled = true;
+      anti.modules.anti_link.mode = 'allowlist';
+      anti.allowedDomains = ['good.example'];
+      const base = {
+        guildId: '111111111111111111',
+        author: { id: '222222222222222222', bot: false },
+        mentions: { users: { size: 0 }, everyone: false },
+        channelId: '333333333333333333',
+      };
+      const wordViolations = automod.buildViolations({ ...base, content: 't.e.s.t-ing' }, anti);
+      assert.ok(wordViolations.some((entry) => entry.module === 'bad_words'));
+      const linkViolations = automod.buildViolations({ ...base, content: 'https://bad.example/path' }, anti);
+      assert.ok(linkViolations.some((entry) => entry.module === 'anti_link'));
+      const allowed = automod.buildViolations({ ...base, content: 'https://good.example/path' }, anti);
+      assert.ok(!allowed.some((entry) => entry.module === 'anti_link'));
+    } finally {
+      guildConfig.automod = previous;
+    }
+  });
+
+  await check('AutoMod deletes a flagged message, records the action and writes a V2 log', async () => {
+    const guildConfig = config.getGuild('111111111111111111');
+    const previous = JSON.parse(JSON.stringify(guildConfig.automod));
+    const previousLogChannel = guildConfig.logChannelId;
+    const logChannelId = '333333333333333333';
+    const logs = [];
+    let deleted = 0;
+    const targetUser = {
+      id: '222222222222222222',
+      username: 'flagged-member',
+      bot: false,
+      send: async () => {},
+    };
+    const member = {
+      id: targetUser.id,
+      user: targetUser,
+      roles: { cache: new Map(), highest: {} },
+    };
+    const logChannel = {
+      isTextBased: () => true,
+      send: async (payload) => { logs.push(payload); },
+    };
+    const testGuild = {
+      id: '111111111111111111',
+      ownerId: '888888888888888888',
+      name: 'Test Guild',
+      client: fakeClient,
+      channels: { cache: new Map([[logChannelId, logChannel]]), fetch: async () => logChannel },
+      members: {
+        me: {
+          roles: { highest: { comparePositionTo: () => 1 } },
+          permissions: { has: () => true },
+        },
+      },
+    };
+    try {
+      guildConfig.automod.enabled = true;
+      guildConfig.automod.modules.bad_words.enabled = true;
+      guildConfig.automod.modules.bad_words.words = ['blockedword'];
+      guildConfig.automod.modules.bad_words.action = 'delete';
+      guildConfig.logChannelId = logChannelId;
+      const message = {
+        id: '555555555555555555',
+        guild: testGuild,
+        guildId: testGuild.id,
+        author: targetUser,
+        member,
+        channelId: logChannelId,
+        channel: { permissionsFor: () => ({ has: () => true }) },
+        content: 'blockedword',
+        mentions: { users: { size: 0 }, roles: { size: 0 }, everyone: false },
+        deletable: true,
+        delete: async () => { deleted += 1; },
+      };
+      await automod.handleMessage(message);
+      assert.strictEqual(deleted, 1);
+      assert.strictEqual(guildConfig.automod.stats.actionedByModule.bad_words, 1);
+      assert.strictEqual(logs.length, 1);
+      assertV2(logs[0], 'AutoMod action log');
+    } finally {
+      guildConfig.automod = previous;
+      guildConfig.logChannelId = previousLogChannel;
+      await config.save();
+    }
   });
 
   await check('trigger modes pick the right messages', () => {
@@ -841,6 +968,11 @@ async function main() {
     assert.strictEqual(dms.length, before, 'a message without the prefix must be ignored');
 
     await actions.prefixRemove(guild);
+    const beforeAutoMod = dms.length;
+    assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('vg!automod status')), true);
+    assert.ok(dms.length > beforeAutoMod, 'vg!automod must work without enabling all prefix commands');
+    assertV2(dms[dms.length - 1], 'vg!automod status');
+    assert.strictEqual(await handlePrefixMessage(fakeClient, makeMessage('vg!stats')), false);
   });
 
   await check('sticky helpers are exported for reposts', () => {
@@ -1474,6 +1606,15 @@ async function main() {
         permission: permissionReport,
       }),
       statsPanel: () => ui.statsPanel({ guildName: 'Test Guild', total: 2, today: 1, week: 2, recent: [] }),
+      automodPanel: () => ui.automodPanel(config.getGuild(guild.id).automod, guild.id, '100000000000000001'),
+      automodLogPanel: () => ui.automodLogPanel({
+        user: { id: '222222222222222222', username: 'member' },
+        module: 'Anti-spam',
+        reason: 'burst detected',
+        action: 'delete',
+        snippet: 'repeated message',
+        channelId,
+      }),
       helpPanel: () => ui.helpPanel(fakeClient),
       helpMenuPanel: () => ui.helpMenuPanel(fakeClient),
       helpCommandPanel: () => ui.helpCommandPanel(fakeClient, 'setup'),

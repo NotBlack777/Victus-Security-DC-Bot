@@ -33,6 +33,48 @@ const TRIGGER_MODE_LABELS = {
   media: 'images only',
   links_media: 'links or images',
 };
+const AUTOMOD_MODULES = [
+  'anti_spam', 'anti_link', 'bad_words', 'caps', 'emoji', 'zalgo', 'mentions', 'scam', 'raid',
+];
+const AUTOMOD_ACTIONS = ['delete', 'warn', 'timeout', 'kick', 'softban', 'ban'];
+
+function defaultAutoModConfig() {
+  const modules = {};
+  const actionedByModule = {};
+  for (const name of AUTOMOD_MODULES) {
+    modules[name] = {
+      enabled: false, action: 'delete', durationMinutes: 10,
+      exemptChannels: [], exemptRoles: [],
+    };
+    actionedByModule[name] = 0;
+  }
+  Object.assign(modules.anti_spam, { messages: 5, seconds: 5, duplicateCount: 3, mentionLimit: 5 });
+  Object.assign(modules.anti_link, { mode: 'allowlist', allowInvites: false });
+  Object.assign(modules.bad_words, { words: [] });
+  Object.assign(modules.caps, { minLength: 12, ratio: 0.75 });
+  Object.assign(modules.emoji, { limit: 12 });
+  Object.assign(modules.zalgo, { combiningLimit: 8 });
+  Object.assign(modules.mentions, { limit: 5, everyone: true });
+  Object.assign(modules.scam, { crossChannelWindow: 30 });
+  Object.assign(modules.raid, {
+    joinCount: 8, seconds: 10, action: 'slowmode', slowmodeSeconds: 30,
+    lockdownSeconds: 300, newAccountDays: 7,
+  });
+  return {
+    enabled: false,
+    modules,
+    allowedDomains: [],
+    ownInviteCode: null,
+    strikeExpiryHours: 24,
+    strikeThresholds: [
+      { count: 3, action: 'timeout', durationMinutes: 10 },
+      { count: 5, action: 'softban', durationMinutes: 60 },
+    ],
+    strikes: {},
+    stats: { actionedByModule },
+    raidResponse: null,
+  };
+}
 
 function normalizeTriggerMode(value) {
   return TRIGGER_MODES.includes(value) ? value : 'all';
@@ -64,6 +106,7 @@ function defaultGuildConfig() {
     triggerMode: 'all',
     prefix: null,
     enabled: false,
+    automod: defaultAutoModConfig(),
     stats: { totalCaught: 0, daily: {}, recent: [] },
     createdAt: now,
     updatedAt: now,
@@ -116,6 +159,118 @@ function normalizeRecentEntry(entry) {
   };
 }
 
+function boundedNumber(value, fallback, min, max) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+}
+
+function normalizeAutoMod(source) {
+  const defaults = defaultAutoModConfig();
+  const raw = isPlainObject(source) ? source : {};
+  const rawModules = isPlainObject(raw.modules) ? raw.modules : {};
+  const modules = {};
+  for (const name of AUTOMOD_MODULES) {
+    const base = defaults.modules[name];
+    const entry = isPlainObject(rawModules[name]) ? rawModules[name] : {};
+    const normalized = {
+      ...base,
+      enabled: entry.enabled === true,
+      action: AUTOMOD_ACTIONS.includes(entry.action) ? entry.action : base.action,
+      exemptChannels: normalizeIdList(entry.exemptChannels),
+      exemptRoles: normalizeIdList(entry.exemptRoles),
+    };
+    for (const key of ['messages', 'seconds', 'duplicateCount', 'mentionLimit', 'minLength', 'limit', 'combiningLimit', 'crossChannelWindow', 'slowmodeSeconds', 'lockdownSeconds', 'newAccountDays', 'joinCount', 'durationMinutes']) {
+      const max = key === 'minLength' ? 2000
+        : key === 'durationMinutes' ? 40320
+          : key === 'seconds' ? 120
+            : key === 'crossChannelWindow' ? 30
+              : key === 'messages' || key === 'mentionLimit' || key === 'limit' ? 100
+                : key === 'duplicateCount' ? 20
+                  : key === 'joinCount' ? 500
+                    : key === 'slowmodeSeconds' ? 21600
+                      : key === 'combiningLimit' ? 500
+                        : 100000;
+      if (key in base) normalized[key] = boundedNumber(
+        entry[key],
+        base[key],
+        1,
+        max,
+      );
+    }
+    if ('ratio' in base) normalized.ratio = boundedNumber(entry.ratio, base.ratio, 0.1, 1);
+    if ('allowInvites' in base) normalized.allowInvites = entry.allowInvites === true;
+    if ('everyone' in base) normalized.everyone = entry.everyone !== false;
+    if ('mode' in base) normalized.mode = entry.mode === 'block_all' ? 'block_all' : 'allowlist';
+    if ('words' in base) normalized.words = Array.isArray(entry.words)
+      ? [...new Set(entry.words.filter((word) => typeof word === 'string').map((word) => word.trim().slice(0, 100)).filter(Boolean))].slice(0, 500)
+      : [];
+    if (name === 'raid') normalized.action = entry.action === 'lockdown' ? 'lockdown' : 'slowmode';
+    modules[name] = normalized;
+  }
+
+  const strikes = {};
+  if (isPlainObject(raw.strikes)) {
+    for (const [userId, records] of Object.entries(raw.strikes)) {
+      if (!SNOWFLAKE.test(userId) || !Array.isArray(records)) continue;
+      strikes[userId] = records
+        .filter((record) => isPlainObject(record) && Number.isFinite(Number(record.at)))
+        .slice(-100)
+        .map((record) => ({ at: Number(record.at), module: String(record.module || '').slice(0, 40) }));
+    }
+  }
+  const rawStats = isPlainObject(raw.stats) ? raw.stats : {};
+  const actionedByModule = {};
+  for (const name of AUTOMOD_MODULES) {
+    actionedByModule[name] = boundedNumber(rawStats.actionedByModule?.[name], 0, 0, Number.MAX_SAFE_INTEGER);
+  }
+  const strikeThresholds = Array.isArray(raw.strikeThresholds)
+    ? raw.strikeThresholds
+      .filter((entry) => isPlainObject(entry) && AUTOMOD_ACTIONS.includes(entry.action))
+      .map((entry) => ({
+        count: Math.floor(boundedNumber(entry.count, 3, 1, 1000)),
+        action: entry.action,
+        durationMinutes: Math.floor(boundedNumber(entry.durationMinutes, 10, 1, 40320)),
+      }))
+      .sort((a, b) => a.count - b.count)
+      .slice(0, 10)
+    : defaults.strikeThresholds;
+  const rawRaidResponse = isPlainObject(raw.raidResponse) ? raw.raidResponse : null;
+  const raidResponse = rawRaidResponse && ['slowmode', 'lockdown'].includes(rawRaidResponse.action)
+    && Number.isFinite(Number(rawRaidResponse.expiresAt))
+    && Array.isArray(rawRaidResponse.channels)
+    ? {
+      action: rawRaidResponse.action,
+      expiresAt: Number(rawRaidResponse.expiresAt),
+      channels: rawRaidResponse.channels.filter((entry) => isPlainObject(entry) && normalizeId(entry.channelId))
+        .slice(0, 500)
+        .map((entry) => rawRaidResponse.action === 'slowmode'
+          ? { channelId: normalizeId(entry.channelId), rateLimitPerUser: Math.floor(boundedNumber(entry.rateLimitPerUser, 0, 0, 21600)) }
+          : {
+            channelId: normalizeId(entry.channelId),
+            allow: /^\d+$/.test(String(entry.allow)) ? String(entry.allow) : '0',
+            deny: /^\d+$/.test(String(entry.deny)) ? String(entry.deny) : '0',
+            existed: entry.existed === true,
+          }),
+    }
+    : null;
+
+  return {
+    enabled: raw.enabled === true,
+    modules,
+    allowedDomains: Array.isArray(raw.allowedDomains)
+      ? [...new Set(raw.allowedDomains.filter((domain) => typeof domain === 'string')
+        .map((domain) => domain.toLowerCase().trim().replace(/^\.+|\.+$/g, ''))
+        .filter((domain) => /^[a-z0-9.-]{1,253}$/.test(domain)))].slice(0, 500)
+      : [],
+    ownInviteCode: typeof raw.ownInviteCode === 'string' && /^[a-zA-Z0-9-]{2,32}$/.test(raw.ownInviteCode) ? raw.ownInviteCode : null,
+    strikeExpiryHours: boundedNumber(raw.strikeExpiryHours, defaults.strikeExpiryHours, 1, 8760),
+    strikeThresholds,
+    strikes,
+    stats: { actionedByModule },
+    raidResponse,
+  };
+}
+
 function normalizeGuildConfig(raw) {
   const source = isPlainObject(raw) ? raw : {};
   const stats = isPlainObject(source.stats) ? source.stats : {};
@@ -145,6 +300,7 @@ function normalizeGuildConfig(raw) {
     triggerMode: normalizeTriggerMode(source.triggerMode),
     prefix: normalizePrefix(source.prefix),
     enabled: source.enabled === true,
+    automod: normalizeAutoMod(source.automod),
     stats: {
       totalCaught: Number.isFinite(totalCaught) && totalCaught > 0 ? Math.floor(totalCaught) : 0,
       daily,
@@ -357,6 +513,9 @@ module.exports = {
   TRIGGER_MODES,
   normalizeTriggerMode,
   triggerModeLabel,
+  AUTOMOD_MODULES,
+  AUTOMOD_ACTIONS,
+  defaultAutoModConfig,
   initConfig,
   getConfig,
   getGlobal,

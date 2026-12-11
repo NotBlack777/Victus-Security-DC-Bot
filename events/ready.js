@@ -8,6 +8,7 @@ const { runPermissionCheck, sendPermissionReport } = require('../utils/permissio
 const { refreshSticky } = require('../utils/sticky');
 const { dmSuperOwner } = require('../utils/notify');
 const ui = require('../utils/ui');
+const automod = require('../utils/automod');
 
 module.exports = {
   name: Events.ClientReady,
@@ -30,6 +31,9 @@ module.exports = {
       } catch (err) {
         console.error(`[ready] Presence/description sync failed: ${err.message}`);
       }
+      await automod.recoverRaidResponses(client).catch((err) => {
+        console.error(`[ready] Raid response recovery failed: ${err?.stack ?? err}`);
+      });
 
       if (Array.isArray(client.startupWarnings) && client.startupWarnings.length > 0) {
         const delivered = await dmSuperOwner(client, ui.message(ui.startupPanel(client.startupWarnings)));
