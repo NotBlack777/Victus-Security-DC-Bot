@@ -13,7 +13,7 @@
  * permission warnings.
  */
 
-const { MessageFlags } = require('discord.js');
+const { MessageFlags, PermissionFlagsBits } = require('discord.js');
 const { getGuild } = require('./config');
 const { getTier, hasTier } = require('./tiers');
 const { cleanId } = require('./resolve');
@@ -21,6 +21,7 @@ const ui = require('./ui');
 const { truncate } = require('./format');
 
 const SUB_COMMAND = 1;
+const SUB_COMMAND_GROUP = 2;
 const OPTION = {
   STRING: 3,
   INTEGER: 4,
@@ -93,15 +94,27 @@ function readOption(guild, def, token) {
 function buildOptions(guild, definitions, tokens) {
   let rest = [...tokens];
   let subcommand = null;
+  let subcommandGroup = null;
   let defs = Array.isArray(definitions) ? definitions : [];
 
-  if (defs[0] && defs[0].type === SUB_COMMAND) {
+  if (defs.some((def) => def.type === SUB_COMMAND || def.type === SUB_COMMAND_GROUP)) {
     const wanted = (rest[0] || '').toLowerCase();
-    const match = defs.find((def) => def.name === wanted);
+    let match = defs.find((def) => def.name === wanted);
     if (match) {
-      subcommand = match.name;
       rest = rest.slice(1);
-      defs = match.options ?? [];
+      if (match.type === SUB_COMMAND_GROUP) {
+        subcommandGroup = match.name;
+        const selected = (rest[0] || '').toLowerCase();
+        match = (match.options ?? []).find((def) => def.name === selected);
+        if (match) {
+          subcommand = match.name;
+          rest = rest.slice(1);
+          defs = match.options ?? [];
+        } else defs = [];
+      } else {
+        subcommand = match.name;
+        defs = match.options ?? [];
+      }
     } else {
       defs = [];
     }
@@ -119,7 +132,7 @@ function buildOptions(guild, definitions, tokens) {
   const options = {
     subcommand,
     getSubcommand: () => subcommand,
-    getSubcommandGroup: () => null,
+    getSubcommandGroup: () => subcommandGroup,
     getString: get,
     getNumber: get,
     getInteger: get,
@@ -132,11 +145,12 @@ function buildOptions(guild, definitions, tokens) {
     has: (name) => values.has(name),
   };
 
-  return { options, defs, subcommand };
+  return { options, defs, subcommand, subcommandGroup };
 }
 
-function usageLine(prefix, name, subcommand, defs) {
+function usageLine(prefix, name, subcommand, defs, subcommandGroup = null) {
   const parts = [`${prefix}${name}`];
+  if (subcommandGroup) parts.push(subcommandGroup);
   if (subcommand) parts.push(subcommand);
   for (const def of defs) {
     parts.push(def.required ? `<${def.name}>` : `[${def.name}]`);
@@ -176,6 +190,7 @@ function createAdapter(client, message, commandName, options) {
     guildId: message.guild?.id,
     channel: message.channel,
     member: message.member ?? null,
+    dmMode: true,
     user: message.author,
     createdTimestamp: Date.now(),
     deferred: false,
@@ -238,8 +253,12 @@ async function handlePrefixMessage(client, message) {
   if (!message.content) return false;
 
   const config = getGuild(message.guild.id);
-  const prefix = config.prefix;
-  if (!prefix || !message.content.startsWith(prefix)) return false;
+  const configuredPrefix = config.prefix;
+  const autoModPrefix = /^vg!automod(?:\s|$)/i.test(message.content) ? 'vg!' : null;
+  const prefix = configuredPrefix && message.content.startsWith(configuredPrefix)
+    ? configuredPrefix
+    : autoModPrefix;
+  if (!prefix) return false;
 
   const body = message.content.slice(prefix.length).trim();
   if (!body) return false;
@@ -257,13 +276,18 @@ async function handlePrefixMessage(client, message) {
   }
 
   const meta = command.data.toJSON();
-  const { options, defs, subcommand } = buildOptions(message.guild, meta.options, tokens);
+  const { options, defs, subcommand, subcommandGroup } = buildOptions(message.guild, meta.options, tokens);
   const adapter = createAdapter(client, message, meta.name, options);
 
   try {
     const tier = getTier(message.author.id);
     const required = typeof command.required === 'function' ? command.required(adapter) : 'owner';
-    if (!hasTier(tier, required)) {
+    const permissions = message.member?.permissions;
+    const isGuildAdmin = command.allowGuildAdmins && (
+      permissions?.has?.(PermissionFlagsBits.Administrator)
+      || permissions?.has?.(PermissionFlagsBits.ManageGuild)
+    );
+    if (!hasTier(tier, required) && !isGuildAdmin) {
       await replyPrivate(message, ui.noPermissionPanel());
       return true;
     }
@@ -271,12 +295,13 @@ async function handlePrefixMessage(client, message) {
     const missing = defs.filter((def) => def.required && !options.has(def.name));
     if (missing.length > 0) {
       await replyPrivate(message, ui.errorPanel(
-        `Usage: \`${usageLine(prefix, meta.name, subcommand, defs)}\``,
+        `Usage: \`${usageLine(prefix, meta.name, subcommand, defs, subcommandGroup)}\``,
       ));
       return true;
     }
 
-    if (subcommand === null && Array.isArray(meta.options) && meta.options[0]?.type === SUB_COMMAND) {
+    if (subcommand === null && Array.isArray(meta.options)
+      && meta.options.some((option) => option.type === SUB_COMMAND || option.type === SUB_COMMAND_GROUP)) {
       await replyPrivate(message, ui.errorPanel(
         `Usage: \`${usageLine(prefix, meta.name, null, meta.options.map((def) => ({ name: def.name, required: true })))}\``,
       ));

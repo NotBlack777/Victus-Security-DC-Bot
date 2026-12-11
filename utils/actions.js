@@ -459,6 +459,7 @@ async function buildStatsReport(guild) {
     today: caughtToday(guild.id),
     week: caughtThisWeek(guild.id),
     recent: config.stats.recent.slice(0, 5),
+    automodCounts: { ...config.automod.stats.actionedByModule },
   };
 }
 

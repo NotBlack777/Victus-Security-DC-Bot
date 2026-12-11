@@ -36,6 +36,8 @@ const {
   ButtonStyle,
   StringSelectMenuBuilder,
   StringSelectMenuOptionBuilder,
+  ChannelSelectMenuBuilder,
+  RoleSelectMenuBuilder,
   SeparatorSpacingSize,
   MessageFlags,
   AttachmentBuilder,
@@ -906,11 +908,15 @@ function setupPanel({ guildName, steps = [], report = null, permission = null })
 }
 
 function statsPanel(report) {
+  const automodCounts = Object.entries(report.automodCounts || {})
+    .map(([module, count]) => `${module.replace(/_/g, ' ')}: ${count}`)
+    .join(' · ') || 'No AutoMod actions recorded.';
   const textPanel = () => {
     const body = [
       field('All time', `\`${report.total}\``),
       field('Today', `\`${report.today}\``),
       field('Last 7 days', `\`${report.week}\``),
+      field('AutoMod actions by module', automodCounts),
     ];
 
     if (report.recent.length === 0) {
@@ -947,6 +953,7 @@ function statsPanel(report) {
         { label: 'All time', value: String(report.total) },
         { label: 'Today', value: String(report.today) },
         { label: 'Last 7 days', value: String(report.week) },
+        { label: 'AutoMod actions by module', value: automodCounts },
         { label: 'Last five', value: recent },
       ],
       pills: [`${report.total} all time`, `${report.today} today`, `${report.week} this week`],
@@ -1314,6 +1321,131 @@ function artPreviewPanels() {
   ];
 }
 
+function automodPanel(config, guildId, userId, selected = 'anti_spam', { showExemptionSelectors = true } = {}) {
+  const moduleNames = [
+    ['anti_spam', 'Anti-spam'],
+    ['anti_link', 'Anti-link'],
+    ['bad_words', 'Bad words'],
+    ['caps', 'Caps'],
+    ['emoji', 'Emoji'],
+    ['zalgo', 'Zalgo'],
+    ['mentions', 'Mentions'],
+    ['scam', 'Scam'],
+    ['raid', 'Anti-raid'],
+  ];
+  const active = config.modules[selected] || config.modules.anti_spam;
+  const options = moduleNames.map(([value, label]) => new StringSelectMenuOptionBuilder()
+    .setLabel(label)
+    .setValue(value)
+    .setDefault(value === selected));
+  const rows = [
+    {
+      row: new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`automod:select:${guildId}:${userId}`)
+          .setPlaceholder('Choose a module to inspect')
+          .addOptions(...options),
+      ),
+    },
+    {
+      row: new ActionRowBuilder().addComponents(
+        new StringSelectMenuBuilder()
+          .setCustomId(`automod:action:${selected}:${guildId}:${userId}`)
+          .setPlaceholder(`Set ${selected === 'raid' ? 'raid response' : 'module punishment'}`)
+          .addOptions(...(selected === 'raid'
+            ? [['slowmode', 'Slowmode'], ['lockdown', 'Lockdown']]
+            : [['delete', 'Delete message'], ['warn', 'Warn by DM'], ['timeout', 'Timeout'], ['kick', 'Kick'], ['softban', 'Soft ban'], ['ban', 'Ban']])
+            .map(([value, label]) => new StringSelectMenuOptionBuilder()
+              .setLabel(label)
+              .setValue(value)
+              .setDefault(value === config.modules[selected].action))),
+      ),
+    },
+  ];
+  if (showExemptionSelectors) {
+    rows.push(
+      {
+        row: new ActionRowBuilder().addComponents(
+          new ChannelSelectMenuBuilder()
+            .setCustomId(`automod:exempt-channel:${selected}:${guildId}:${userId}`)
+            .setPlaceholder('Add module-exempt channels')
+            .setMinValues(1)
+            .setMaxValues(25),
+        ),
+      },
+      {
+        row: new ActionRowBuilder().addComponents(
+          new RoleSelectMenuBuilder()
+            .setCustomId(`automod:exempt-role:${selected}:${guildId}:${userId}`)
+            .setPlaceholder('Add module-exempt roles')
+            .setMinValues(1)
+            .setMaxValues(25),
+        ),
+      },
+    );
+  }
+  for (let offset = 0; offset < moduleNames.length; offset += 5) {
+    rows.push({
+      row: buttonRow(moduleNames.slice(offset, offset + 5).map(([name, label]) => button({
+        customId: `automod:toggle:${name}:${guildId}:${userId}`,
+        label: `${label} ${config.modules[name].enabled ? 'ON' : 'OFF'}`,
+      }))),
+    });
+  }
+  rows.push({
+    row: buttonRow([
+      button({
+        customId: `automod:master:${guildId}:${userId}`,
+        label: `AutoMod ${config.enabled ? 'ON' : 'OFF'}`,
+      }),
+      button({
+        customId: `automod:tune:${selected}:${guildId}:${userId}`,
+        label: 'Tune settings',
+      }),
+      button({
+        customId: `automod:all-off:${guildId}:${userId}`,
+        label: 'Disable all modules',
+      }),
+    ]),
+  });
+  const values = Object.entries(active)
+    .filter(([key]) => !['enabled', 'exemptChannels', 'exemptRoles', 'words'].includes(key))
+    .map(([key, value]) => `${key}: \`${String(value)}\``);
+  values.push(`Action: \`${active.action}\``);
+  values.push(`Exempt channels: ${active.exemptChannels.length ? active.exemptChannels.map((id) => `<#${id}>`).join(', ') : 'none'}`);
+  values.push(`Exempt roles: ${active.exemptRoles.length ? active.exemptRoles.map((id) => `<@&${id}>`).join(', ') : 'none'}`);
+  if (selected === 'bad_words') values.push(`Configured words: ${active.words.length}`);
+  if (selected === 'anti_link') values.push(`Allowed domains: ${config.allowedDomains.length}`);
+
+  const overview = basePanel({
+    eyebrow: 'Victus Guard · AutoMod',
+    title: 'Control panel',
+    description: `Master switch: **${config.enabled ? 'ON' : 'OFF'}**. Select a module to inspect it; the module buttons toggle each independently.`,
+    body: [
+      field('Selected module', `${moduleNames.find(([name]) => name === selected)?.[1] || selected} · ${active.enabled ? 'ON' : 'OFF'}`),
+      field('Configuration', values.join('\n')),
+      field('Controls', 'Use the punishment selector, exemption selectors, or “Tune settings” to adjust thresholds and lists without running a text command.'),
+    ],
+  });
+  const controls = basePanel({ body: rows });
+  return {
+    components: [...overview.components, ...controls.components],
+    files: [...(overview.files || []), ...(controls.files || [])],
+    plain: [overview.plain, controls.plain].filter(Boolean).join('\n'),
+  };
+}
+
+function automodLogPanel({ user, module, reason, action, snippet, channelId }) {
+  const panel = basePanel({
+    eyebrow: 'Victus Guard · AutoMod action',
+    title: module,
+    description: `**User:** ${user.username} (\`${user.id}\`)\n**Channel:** <#${channelId}>\n**Reason:** ${reason}\n**Action:** ${action}`,
+    body: [field('Message snippet', `> ${truncate(String(snippet || '[no content]').replace(/@/g, '@\u200B'), 500)}`)],
+  });
+  panel.allowedMentions = { parse: [] };
+  return panel;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Button rows                                                                 */
 /* -------------------------------------------------------------------------- */
@@ -1367,6 +1499,8 @@ module.exports = {
   pingPanel,
   setupPanel,
   statsPanel,
+  automodPanel,
+  automodLogPanel,
   helpRow,
   helpMenuPanel,
   helpCommandPanel,

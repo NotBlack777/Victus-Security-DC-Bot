@@ -16,9 +16,14 @@ const ui = require('./ui');
  * @param {import('discord.js').ChatInputCommandInteraction} interaction
  * @param {{ title: string, description: string, confirmLabel?: string }} options
  */
-async function confirmPrompt(interaction, { title, description, confirmLabel = 'Confirm' }) {
+async function confirmPrompt(interaction, {
+  title,
+  description,
+  confirmLabel = 'Confirm',
+  confirmStyle = ButtonStyle.Danger,
+}) {
   const row = ui.buttonRow([
-    ui.button({ customId: 'confirm:yes', label: confirmLabel, style: ButtonStyle.Danger }),
+    ui.button({ customId: 'confirm:yes', label: confirmLabel, style: confirmStyle }),
     ui.button({ customId: 'confirm:no', label: 'Cancel', style: ButtonStyle.Secondary }),
   ]);
 

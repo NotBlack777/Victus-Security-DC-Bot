@@ -33,6 +33,12 @@ const GROUPS = [
     description: 'Optional per-server settings.',
     names: ['prefix'],
   },
+  {
+    key: 'automod',
+    label: 'AutoMod',
+    description: 'Tune AutoMod modules, thresholds, exemptions and strikes.',
+    names: ['automod'],
+  },
 ];
 
 /** Short access label per command, matched to utils/tiers.js. */
@@ -53,12 +59,14 @@ const ACCESS = {
   whitelist: 'Owner and above (view: Junior and above)',
   owner: 'Super Owner only',
   junior: 'Super Owner only',
+  automod: 'Server owner/admin or bot owner',
 };
 
 /** Every slash command name in menu order. */
 const NAMES = GROUPS.flatMap((group) => group.names);
 
 const SUB_COMMAND = 1;
+const SUB_COMMAND_GROUP = 2;
 
 /** `<name>` when required, `[name]` otherwise; choices are shown inline. */
 function optionToken(option) {
@@ -78,8 +86,13 @@ function optionsOf(definitions = []) {
  */
 function usageLines(json) {
   const top = Array.isArray(json.options) ? json.options : [];
-  if (top.length > 0 && top[0].type === SUB_COMMAND) {
-    return top.map((sub) => `/${json.name} ${sub.name} ${optionsOf(sub.options)}`.trim());
+  if (top.some((option) => option.type === SUB_COMMAND || option.type === SUB_COMMAND_GROUP)) {
+    return top.flatMap((entry) => {
+      if (entry.type === SUB_COMMAND_GROUP) {
+        return (entry.options || []).map((sub) => `/${json.name} ${entry.name} ${sub.name} ${optionsOf(sub.options)}`.trim());
+      }
+      return [`/${json.name} ${entry.name} ${optionsOf(entry.options)}`.trim()];
+    });
   }
   return [`/${json.name} ${optionsOf(top)}`.trim()];
 }
