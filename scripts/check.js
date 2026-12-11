@@ -1391,6 +1391,10 @@ async function main() {
       issues: [],
       warnings: [],
     }), 'permission panel');
+    assertCardPanel(ui.automodInfoPanel('AutoMod status', 'Master switch: ON.', [
+      { label: 'Anti-spam', value: 'ON · action timeout · 2 actioned' },
+    ]), 'AutoMod status panel');
+    assertCardPanel(ui.automodPanel(config.getGuild(guild.id).automod, guild.id, '100000000000000001'), 'AutoMod control panel');
     assert.ok(textOf(ui.trapLogPanel({
       guild: { name: 'Test Guild' },
       author: { id: '1', username: 'spammer', createdTimestamp: Date.now() },
@@ -1462,6 +1466,11 @@ async function main() {
       ['error panel', ui.errorPanel('Failed.')],
       ['warning panel', ui.warningPanel('Careful.')],
       ['info panel', ui.infoPanel('Info', 'Details.', [{ label: 'One', value: 'Two' }])],
+      ['AutoMod info card', ui.automodInfoPanel('AutoMod status', 'Master switch: ON.', [{ label: 'Anti-spam', value: 'ON' }])],
+      ['AutoMod success card', ui.automodSuccessPanel('Module updated.', 'Module updated')],
+      ['AutoMod error card', ui.automodErrorPanel('Could not save settings.')],
+      ['AutoMod result card', ui.automodResultPanel({ ok: true, message: 'Added example.com.' })],
+      ['AutoMod confirmation card', ui.automodConfirmPanel('Clear list?', 'This cannot be undone.', row)],
       ['note panel', ui.notePanel('Note.')],
       ['note panel danger', ui.notePanel('Danger note.', 'danger')],
       ['confirm panel', ui.confirmPanel('Confirm?', 'Choose.', row, true)],
@@ -1579,6 +1588,12 @@ async function main() {
       errorPanel: () => ui.errorPanel('Failed.'),
       warningPanel: () => ui.warningPanel('Careful.'),
       infoPanel: () => ui.infoPanel('Info', 'Details.', [{ label: 'One', value: 'Two' }]),
+      automodCardPanel: () => ui.automodCardPanel({ title: 'AutoMod', description: 'Details.' }),
+      automodInfoPanel: () => ui.automodInfoPanel('AutoMod', 'Details.'),
+      automodSuccessPanel: () => ui.automodSuccessPanel('Done.'),
+      automodErrorPanel: () => ui.automodErrorPanel('Failed.'),
+      automodResultPanel: () => ui.automodResultPanel({ ok: true, message: 'Done.' }),
+      automodConfirmPanel: () => ui.automodConfirmPanel('Confirm?', 'Choose.', row),
       notePanel: () => ui.notePanel('Note.'),
       confirmPanel: () => ui.confirmPanel('Confirm?', 'Choose.', row, true),
       cancelledPanel: () => ui.cancelledPanel(),
@@ -1860,6 +1875,8 @@ async function main() {
     // Without canvas the card is null, so every panel keeps its text version.
     const Module = require('node:module');
     const originalLoad = Module._load;
+    const uiPath = require.resolve('../utils/ui');
+    const originalUi = require.cache[uiPath];
     delete require.cache[cardPath];
     Module._load = function patchedLoad(request, ...rest) {
       if (request === '@napi-rs/canvas') throw new Error('blocked for the check');
@@ -1868,10 +1885,19 @@ async function main() {
     try {
       const blockedCard = require(cardPath);
       assert.strictEqual(blockedCard.renderCard(spec), null, 'a missing canvas must give no card');
+      delete require.cache[uiPath];
+      const blockedUi = require(uiPath);
+      const fallback = blockedUi.automodInfoPanel('AutoMod status', 'Master switch: ON.', [
+        { label: 'Anti-spam', value: 'ON' },
+      ]);
+      assert.strictEqual(fallback.files.length, 0, 'AutoMod fallback must not attach an image');
+      assert.ok(textOf(fallback).includes('Anti-spam'), 'AutoMod fallback must retain its details');
     } finally {
       Module._load = originalLoad;
       delete require.cache[cardPath];
       require(cardPath);
+      delete require.cache[uiPath];
+      if (originalUi) require.cache[uiPath] = originalUi;
     }
   });
 
