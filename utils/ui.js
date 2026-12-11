@@ -512,32 +512,141 @@ function infoPanel(title, description, body = []) {
   return basePanel({ badge: 'info', title, description, body });
 }
 
-function automodCardPanel({ title, description = '', body = [], mark = 'info', actions = [] }) {
-  const rows = body
-    .filter((entry) => typeof entry === 'string' || (entry && typeof entry === 'object' && 'label' in entry && 'value' in entry))
-    .slice(0, MAX_AUTOMOD_CARD_ROWS)
-    .map((entry) => (typeof entry === 'string'
-      ? { label: 'Details', value: plainText(entry) }
-      : { label: plainText(entry.label, 120), value: plainText(entry.value) }));
+function automodCardPanel({
+  eyebrow = 'Victus Guard · AutoMod',
+  title,
+  description = '',
+  body = [],
+  mark = 'info',
+  badge = null,
+  metrics = null,
+  groups = null,
+  groupColumns = 1,
+  pills = null,
+  actions = [],
+}) {
+  const rows = Array.isArray(groups) && groups.length > 0
+    ? []
+    : body
+      .filter((entry) => typeof entry === 'string' || (entry && typeof entry === 'object' && 'label' in entry && 'value' in entry))
+      .slice(0, MAX_AUTOMOD_CARD_ROWS)
+      .map((entry) => (typeof entry === 'string'
+        ? { label: 'Details', value: plainText(entry) }
+        : { label: plainText(entry.label, 120), value: plainText(entry.value) }));
 
-  const omittedRows = body.filter((entry) => typeof entry === 'string' || (entry && typeof entry === 'object' && 'label' in entry && 'value' in entry)).length - rows.length;
-  if (omittedRows > 0) rows.push({ label: 'More', value: `${omittedRows} additional item(s) omitted from this image.` });
+  if (rows.length > 0) {
+    const totalEntries = body.filter((entry) => typeof entry === 'string' || (entry && typeof entry === 'object' && 'label' in entry && 'value' in entry)).length;
+    const omittedRows = totalEntries - rows.length;
+    if (omittedRows > 0) rows.push({ label: 'More', value: `${omittedRows} additional item(s) omitted from this image.` });
+  }
+
+  const defaultBadge = badge || (mark === 'success'
+    ? { label: 'UPDATED', tone: 'ok' }
+    : mark === 'danger'
+      ? { label: 'FAILED', tone: 'danger' }
+      : mark === 'warning'
+        ? { label: 'CONFIRM', tone: 'warn' }
+        : null);
 
   return cardPanel({
     card: {
-      eyebrow: 'VICTUS GUARD · AUTOMOD',
+      eyebrow: plainText(eyebrow, 80),
       title: plainText(title, 180),
       subtitle: plainText(description, 450),
+      badge: defaultBadge,
+      metrics,
+      groups,
+      groupColumns,
       rows,
+      pills,
       mark,
     },
     actions,
     fallback: () => basePanel({
-      eyebrow: 'Victus Guard · AutoMod',
+      eyebrow: plainText(eyebrow, 80),
       title,
       description,
       body,
     }),
+  });
+}
+
+function automodStatusPanel(automodConfig, modules = []) {
+  const on = Boolean(automodConfig?.enabled);
+  const modList = Array.isArray(modules) && modules.length > 0
+    ? modules
+    : Object.keys(automodConfig?.modules || {}).map((name) => [name, name]);
+
+  const enabledCount = modList.filter(([name]) => automodConfig?.modules?.[name]?.enabled).length;
+  const totalActions = modList.reduce(
+    (sum, [name]) => sum + (automodConfig?.stats?.actionedByModule?.[name] ?? 0),
+    0,
+  );
+
+  const toRow = ([name, label]) => {
+    const mod = automodConfig?.modules?.[name] || {};
+    const count = automodConfig?.stats?.actionedByModule?.[name] ?? 0;
+    const state = mod.enabled ? 'ON' : 'OFF';
+    return {
+      label,
+      value: `${state} · ${mod.action || 'delete'} · ${count}x`,
+      tone: mod.enabled ? 'ok' : 'muted',
+      mono: true,
+    };
+  };
+
+  const splitAt = Math.ceil(modList.length / 2);
+  const leftModules = modList.slice(0, splitAt).map(toRow);
+  const rightModules = modList.slice(splitAt).map(toRow);
+
+  const fallbackBody = modList.map(([name, label]) => {
+    const mod = automodConfig?.modules?.[name] || {};
+    const count = automodConfig?.stats?.actionedByModule?.[name] ?? 0;
+    return field(label, `${mod.enabled ? 'ON' : 'OFF'} · action ${mod.action || 'delete'} · ${count} actioned`);
+  });
+
+  return automodCardPanel({
+    eyebrow: 'AutoMod status',
+    title: 'Victus AutoMod',
+    description: on
+      ? 'Enabled protection modules are actively monitoring messages.'
+      : 'Master switch is off. Protection modules are paused.',
+    mark: on ? 'success' : 'neutral',
+    badge: {
+      label: on ? 'ENABLED' : 'DISABLED',
+      tone: on ? 'ok' : 'neutral',
+    },
+    metrics: [
+      {
+        label: 'Master switch',
+        value: on ? 'ON' : 'OFF',
+        detail: on ? 'Protection active' : 'Paused',
+        accent: on ? 'purple' : null,
+        mono: false,
+      },
+      {
+        label: 'Active modules',
+        value: `${enabledCount} / ${modList.length}`,
+        detail: `${modList.length - enabledCount} disabled`,
+      },
+      {
+        label: 'Total actions',
+        value: String(totalActions),
+        detail: 'Across all modules',
+        accent: totalActions > 0 ? 'yellow' : null,
+      },
+    ],
+    groupColumns: 2,
+    groups: [
+      { title: 'Content & spam', rows: leftModules, empty: 'No modules configured.' },
+      { title: 'Threats & raids', rows: rightModules, empty: 'No modules configured.' },
+    ],
+    pills: [
+      { label: on ? 'AutoMod ON' : 'AutoMod OFF', accent: on ? 'purple' : null },
+      `${enabledCount} active`,
+      `${totalActions} actioned`,
+    ],
+    body: fallbackBody,
   });
 }
 
@@ -830,25 +939,56 @@ function statusPanel(report, row = null, note = null) {
     });
   };
 
-  const rows = [];
-  if (note) rows.push({ label: 'Note', value: plainText(note) });
-  rows.push(
-    { label: 'Trap', value: on ? 'ON — messages in trap channels trigger a soft ban' : 'OFF — trap channels are ignored' },
-    { label: 'Presence', value: `${report.actualPresence} (${report.presenceMatches ? 'matches' : 'differs from expected'})` },
-    { label: 'App description', value: report.description === null
-      ? 'Unavailable'
-      : `${truncate(report.description || '(empty)', 60)} (${report.descriptionMatches ? 'matches' : 'differs'})` },
-    { label: 'Uptime', value: formatDuration(report.uptimeMs) },
-    { label: 'Trap channels', value: String(report.banChannelCount) },
-    { label: 'Whitelisted roles', value: String(report.whitelistCount) },
-    { label: 'Trigger mode', value: String(report.triggerMode ?? 'all') },
-    { label: 'Log channel', value: report.logChannelId ? `#${report.logChannelId}` : 'not set' },
-    { label: 'Sticky panel', value: report.embedChannelId
-      ? `#${report.embedChannelId}${report.embedMessageId ? '' : ' (needs a re-post)'}`
-      : 'not set' },
-    { label: 'Prefix', value: report.prefix || 'not set' },
-    { label: 'Expected', value: `Presence ${report.expectedPresence} · description ${truncate(report.desiredDescription, 40)}` },
-  );
+  const syncRows = [
+    {
+      label: 'Presence',
+      value: `${report.actualPresence} (${report.presenceMatches ? 'matches' : 'differs'})`,
+      tone: report.presenceMatches ? 'ok' : 'warn',
+      mono: true,
+    },
+    {
+      label: 'App description',
+      value: report.description === null
+        ? 'Unavailable'
+        : `${truncate(report.description || '(empty)', 36)} (${report.descriptionMatches ? 'matches' : 'differs'})`,
+      tone: report.descriptionMatches ? 'ok' : 'warn',
+    },
+    {
+      label: 'Expected',
+      value: `Presence ${report.expectedPresence} · ${truncate(report.desiredDescription, 28)}`,
+      tone: 'muted',
+    },
+  ];
+  if (note) syncRows.unshift({ label: 'Note', value: plainText(note), tone: 'purple' });
+
+  const configRows = [
+    {
+      label: 'Trigger mode',
+      value: String(report.triggerMode ?? 'all'),
+      mono: true,
+      tone: 'purple',
+    },
+    {
+      label: 'Log channel',
+      value: report.logChannelId ? `#${report.logChannelId}` : 'not set',
+      mono: Boolean(report.logChannelId),
+      tone: report.logChannelId ? 'default' : 'muted',
+    },
+    {
+      label: 'Sticky panel',
+      value: report.embedChannelId
+        ? `#${report.embedChannelId}${report.embedMessageId ? '' : ' (re-post)'}`
+        : 'not set',
+      mono: Boolean(report.embedChannelId),
+      tone: report.embedChannelId ? 'default' : 'muted',
+    },
+    {
+      label: 'Prefix',
+      value: report.prefix || 'not set',
+      mono: Boolean(report.prefix),
+      tone: report.prefix ? 'default' : 'muted',
+    },
+  ];
 
   return cardPanel({
     card: {
@@ -857,9 +997,41 @@ function statusPanel(report, row = null, note = null) {
       subtitle: on
         ? 'The trap is armed and watchful.'
         : 'The trap is asleep. Trap channels do nothing and the sticky panel is not maintained.',
-      rows,
+      badge: {
+        label: on ? 'ARMED' : 'ASLEEP',
+        tone: on ? 'ok' : 'neutral',
+      },
+      metrics: [
+        {
+          label: 'Trap state',
+          value: on ? 'ON' : 'OFF',
+          detail: on ? 'Soft bans active' : 'Channels ignored',
+          accent: on ? 'purple' : null,
+          mono: false,
+        },
+        {
+          label: 'Uptime',
+          value: formatDuration(report.uptimeMs),
+          detail: 'Current session',
+        },
+        {
+          label: 'Trap channels',
+          value: String(report.banChannelCount),
+          detail: report.banChannelCount === 1 ? '1 monitored channel' : `${report.banChannelCount} monitored channels`,
+        },
+        {
+          label: 'Whitelisted roles',
+          value: String(report.whitelistCount),
+          detail: report.whitelistCount === 1 ? '1 exempt role' : `${report.whitelistCount} exempt roles`,
+        },
+      ],
+      groupColumns: 2,
+      groups: [
+        { title: 'Sync & presence', rows: syncRows },
+        { title: 'Server configuration', rows: configRows },
+      ],
       pills: [
-        on ? 'Trap ON' : 'Trap OFF',
+        { label: on ? 'Trap ON' : 'Trap OFF', accent: on ? 'purple' : null },
         `${report.banChannelCount} channel(s)`,
         `${report.whitelistCount} role(s)`,
         String(report.triggerMode ?? 'all'),
@@ -886,24 +1058,64 @@ function pingPanel(data) {
     ],
   });
 
+  const healthy = data.wsLatency < 250 && (data.apiLatency === null || data.apiLatency === undefined || data.apiLatency < 400);
+
   return cardPanel({
     card: {
       eyebrow: 'System',
-      title: 'Ping',
-      subtitle: 'Latency and load',
-      rows: [
-        { label: 'API latency', value: api },
-        { label: 'WebSocket', value: `${data.wsLatency} ms` },
-        { label: 'Memory', value: `RSS ${formatBytes(data.rss)} · heap ${formatBytes(data.heapUsed)} / ${formatBytes(data.heapTotal)}` },
-        { label: 'Load', value: `CPU ${data.cpuPercent.toFixed(1)} % · ${data.guildCount} server(s) · ${data.shardCount} shard(s)` },
-        { label: 'Uptime', value: `Client ${formatDuration(data.clientUptime)} · process ${formatDuration(data.processUptime)}` },
-        { label: 'Runtime', value: `Node.js ${data.nodeVersion} · discord.js v${data.djsVersion}` },
-        { label: 'Host', value: String(data.platform) },
+      title: 'Latency & load',
+      subtitle: 'Live gateway telemetry and process runtime.',
+      badge: {
+        label: healthy ? 'HEALTHY' : 'ELEVATED',
+        tone: healthy ? 'ok' : 'warn',
+      },
+      metrics: [
+        {
+          label: 'API latency',
+          value: api,
+          detail: 'REST round-trip',
+          accent: 'purple',
+        },
+        {
+          label: 'WebSocket',
+          value: `${data.wsLatency} ms`,
+          detail: 'Gateway heartbeat',
+        },
+        {
+          label: 'CPU load',
+          value: `${data.cpuPercent.toFixed(1)}%`,
+          detail: 'Process average',
+        },
+        {
+          label: 'Topology',
+          value: `${data.guildCount} / ${data.shardCount}`,
+          detail: 'Servers / Shards',
+        },
+      ],
+      groupColumns: 2,
+      groups: [
+        {
+          title: 'Memory & uptime',
+          rows: [
+            { label: 'RSS memory', value: formatBytes(data.rss), mono: true },
+            { label: 'Heap used', value: `${formatBytes(data.heapUsed)} / ${formatBytes(data.heapTotal)}`, mono: true },
+            { label: 'Client uptime', value: formatDuration(data.clientUptime), mono: true },
+            { label: 'Process uptime', value: formatDuration(data.processUptime), mono: true },
+          ],
+        },
+        {
+          title: 'Runtime environment',
+          rows: [
+            { label: 'Node.js', value: String(data.nodeVersion), mono: true, tone: 'purple' },
+            { label: 'discord.js', value: `v${data.djsVersion}`, mono: true },
+            { label: 'Host OS', value: String(data.platform), mono: true },
+          ],
+        },
       ],
       pills: [
-        `API ${api}`,
+        { label: `API ${api}`, accent: 'purple' },
         `WebSocket ${data.wsLatency} ms`,
-        `CPU ${data.cpuPercent.toFixed(1)} %`,
+        `CPU ${data.cpuPercent.toFixed(1)}%`,
         `${data.guildCount} server(s)`,
         `${data.shardCount} shard(s)`,
       ],
@@ -994,27 +1206,60 @@ function statsPanel(report) {
     });
   };
 
-  const recent = report.recent.length === 0
-    ? 'No catches recorded yet.'
-    : report.recent.map((entry) => {
-      const channel = entry.channelId ? `#${entry.channelId}` : 'unknown channel';
-      return `${truncate(entry.username || entry.userId, 40)} · ${channel} · ${plainAge(Date.parse(entry.timestamp))}`;
-    }).join('\n');
+  const recentRows = report.recent.map((entry) => {
+    const channel = entry.channelId ? `#${entry.channelId}` : 'unknown channel';
+    return {
+      label: truncate(entry.username || entry.userId, 34),
+      value: `${channel} · ${plainAge(Date.parse(entry.timestamp))}`,
+      mono: true,
+    };
+  });
 
   return cardPanel({
     card: {
       eyebrow: 'Catch log',
       title: truncate(report.guildName, 80),
       subtitle: 'Counters use UTC days. /resetstats sets them back to zero.',
-      rows: [
-        { label: 'All time', value: String(report.total) },
-        { label: 'Today', value: String(report.today) },
-        { label: 'Last 7 days', value: String(report.week) },
-        { label: 'AutoMod actions by module', value: automodCounts },
-        { label: 'Last five', value: recent },
+      badge: {
+        label: report.today > 0 ? `${report.today} TODAY` : 'QUIET',
+        tone: report.today > 0 ? 'warn' : 'brand',
+      },
+      metrics: [
+        {
+          label: 'All time',
+          value: String(report.total),
+          detail: 'Total soft bans',
+          accent: 'purple',
+        },
+        {
+          label: 'Today (UTC)',
+          value: String(report.today),
+          detail: report.today > 0 ? 'Active catches' : 'No catches today',
+          accent: report.today > 0 ? 'yellow' : null,
+        },
+        {
+          label: 'Last 7 days',
+          value: String(report.week),
+          detail: 'Rolling 7-day window',
+        },
       ],
-      pills: [`${report.total} all time`, `${report.today} today`, `${report.week} this week`],
-      mark: report.today > 0 ? 'warning' : 'neutral',
+      groups: [
+        {
+          title: 'AutoMod actions',
+          rows: [{ label: 'By module', value: automodCounts, mono: true }],
+        },
+        {
+          title: 'Last five catches',
+          rows: recentRows,
+          empty: 'No catches recorded yet.',
+        },
+      ],
+      pills: [
+        { label: `${report.total} all time`, accent: 'purple' },
+        `${report.today} today`,
+        `${report.week} this week`,
+      ],
+      mark: report.today > 0 ? 'warning' : 'brand',
     },
     fallback: textPanel,
   });
@@ -1474,11 +1719,77 @@ function automodPanel(config, guildId, userId, selected = 'anti_spam', { showExe
   if (selected === 'bad_words') settings.push(field('Configured words', String(active.words.length)));
   if (selected === 'anti_link') settings.push(field('Allowed domains', String(config.allowedDomains.length)));
 
+  const selectedLabel = moduleNames.find(([name]) => name === selected)?.[1] || selected;
+  const thresholdRows = Object.entries(active)
+    .filter(([key]) => !['enabled', 'exemptChannels', 'exemptRoles', 'words', 'action'].includes(key))
+    .map(([key, value]) => ({ label: key, value: String(value), mono: true }));
+  if (thresholdRows.length === 0) {
+    thresholdRows.push({ label: 'Thresholds', value: 'Default preset', tone: 'muted' });
+  }
+
+  const exemptionRows = [
+    {
+      label: 'Exempt channels',
+      value: active.exemptChannels.length ? `${active.exemptChannels.length} channel(s)` : 'none',
+      mono: Boolean(active.exemptChannels.length),
+      tone: active.exemptChannels.length ? 'default' : 'muted',
+    },
+    {
+      label: 'Exempt roles',
+      value: active.exemptRoles.length ? `${active.exemptRoles.length} role(s)` : 'none',
+      mono: Boolean(active.exemptRoles.length),
+      tone: active.exemptRoles.length ? 'default' : 'muted',
+    },
+  ];
+  if (selected === 'bad_words') {
+    exemptionRows.push({ label: 'Configured words', value: String(active.words.length), mono: true });
+  }
+  if (selected === 'anti_link') {
+    exemptionRows.push({ label: 'Allowed domains', value: String(config.allowedDomains.length), mono: true });
+  }
+
   const overview = automodCardPanel({
-    title: 'Control panel',
-    description: `Master switch: **${config.enabled ? 'ON' : 'OFF'}**. Select a module to inspect it; the module buttons toggle each independently.`,
+    eyebrow: 'AutoMod control panel',
+    title: selectedLabel,
+    description: 'Select a module below to inspect thresholds, set punishments, or toggle protection.',
+    mark: config.enabled ? 'success' : 'neutral',
+    badge: {
+      label: config.enabled ? 'ENABLED' : 'DISABLED',
+      tone: config.enabled ? 'ok' : 'neutral',
+    },
+    metrics: [
+      {
+        label: 'Master switch',
+        value: config.enabled ? 'ON' : 'OFF',
+        detail: config.enabled ? 'AutoMod active' : 'AutoMod paused',
+        accent: config.enabled ? 'purple' : null,
+        mono: false,
+      },
+      {
+        label: 'Selected module',
+        value: active.enabled ? 'ON' : 'OFF',
+        detail: selectedLabel,
+        accent: active.enabled ? 'purple' : null,
+        mono: false,
+      },
+      {
+        label: 'Response',
+        value: String(active.action),
+        detail: 'Module punishment',
+      },
+    ],
+    groupColumns: 2,
+    groups: [
+      { title: 'Thresholds & limits', rows: thresholdRows },
+      { title: 'Exemptions & lists', rows: exemptionRows },
+    ],
+    pills: [
+      { label: config.enabled ? 'AutoMod ON' : 'AutoMod OFF', accent: config.enabled ? 'purple' : null },
+      `${selectedLabel} ${active.enabled ? 'ON' : 'OFF'}`,
+      `Action: ${active.action}`,
+    ],
     body: [
-      field('Selected module', `${moduleNames.find(([name]) => name === selected)?.[1] || selected} · ${active.enabled ? 'ON' : 'OFF'}`),
+      field('Selected module', `${selectedLabel} · ${active.enabled ? 'ON' : 'OFF'}`),
       ...settings,
       field('Controls', 'Use the punishment selector, exemption selectors, or “Tune settings” to adjust thresholds and lists without running a text command.'),
     ],
@@ -1542,6 +1853,7 @@ module.exports = {
   warningPanel,
   infoPanel,
   automodCardPanel,
+  automodStatusPanel,
   automodInfoPanel,
   automodSuccessPanel,
   automodErrorPanel,

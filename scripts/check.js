@@ -1589,6 +1589,7 @@ async function main() {
       warningPanel: () => ui.warningPanel('Careful.'),
       infoPanel: () => ui.infoPanel('Info', 'Details.', [{ label: 'One', value: 'Two' }]),
       automodCardPanel: () => ui.automodCardPanel({ title: 'AutoMod', description: 'Details.' }),
+      automodStatusPanel: () => ui.automodStatusPanel(config.getGuild(guild.id).automod, [['anti_spam', 'Anti-spam'], ['anti_link', 'Anti-link']]),
       automodInfoPanel: () => ui.automodInfoPanel('AutoMod', 'Details.'),
       automodSuccessPanel: () => ui.automodSuccessPanel('Done.'),
       automodErrorPanel: () => ui.automodErrorPanel('Failed.'),

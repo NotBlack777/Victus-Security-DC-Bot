@@ -188,15 +188,7 @@ module.exports = {
       }
 
       if (subcommand === 'status') {
-        const rows = MODULES.map(([name, label]) => {
-          const module = automodConfig.modules[name];
-          return ui.field(label, `${module.enabled ? 'ON' : 'OFF'} · action ${module.action} · ${automodConfig.stats.actionedByModule[name]} actioned`);
-        });
-        await privateReply(interaction, ui.automodInfoPanel(
-          `AutoMod · ${automodConfig.enabled ? 'ON' : 'OFF'}`,
-          `Master switch: ${automodConfig.enabled ? 'ON' : 'OFF'}.`,
-          rows,
-        ));
+        await privateReply(interaction, ui.automodStatusPanel(automodConfig, MODULES));
         return;
       }
 
